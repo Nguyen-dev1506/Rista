@@ -129,13 +129,12 @@ namespace Search {
             time_over = true;
             return;
         }
-        // USER REQUESTED TO DISABLE TIME LIMITS:
-        // if (max_time_ms > 0) {
-        //     auto now = std::chrono::steady_clock::now();
-        //     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count() >= max_time_ms) {
-        //         time_over = true;
-        //     }
-        // }
+        if (max_time_ms > 0) {
+            auto now = std::chrono::steady_clock::now();
+            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count() >= max_time_ms) {
+                time_over = true;
+            }
+        }
     }
 
     bool is_draw(const Board& board) {
@@ -877,7 +876,16 @@ namespace Search {
             int instability_count = 0;
 
             for (int d = 1; d <= depth_limit; d++) {
-                abort_allowed.store(d > 1, std::memory_order_relaxed);
+                // Used to be gated to `d > 1` so depth 1 could never be
+                // time-aborted (to guarantee a TT move existed to report).
+                // That guarantee is now redundant: start_search() already
+                // falls back to a full legal-move + quiescence scan below
+                // when global_best_move is still 0 (see the `best_move == 0`
+                // block after the threads join). Without this fix, a depth-1
+                // search that hit a long forcing/check-extension line could
+                // never be cut off by time_over, freezing the engine (and
+                // the GUI) for however long that line took to fully resolve.
+                abort_allowed.store(true, std::memory_order_relaxed);
                 // Soft-limit check: decide whether it's worth starting a new
                 // ID iteration at all (separate from the hard limit, which is
                 // still enforced mid-search by check_time()/time_over below).
