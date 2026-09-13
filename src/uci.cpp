@@ -21,20 +21,7 @@ namespace UCI {
         MoveGen::generate_pseudo_legal(board, list, false);
         for (int i = 0; i < list.count; i++) {
             Move m = list.moves[i];
-            char pv_str[6];
-            pv_str[0] = 'a' + (m.from() % 8);
-            pv_str[1] = '1' + (m.from() / 8);
-            pv_str[2] = 'a' + (m.to() % 8);
-            pv_str[3] = '1' + (m.to() / 8);
-            pv_str[4] = '\0';
-            if (m.flags() >= N_PROMO) {
-                if (m.flags() == Q_PROMO || m.flags() == Q_PROMO_CAP) pv_str[4] = 'q';
-                if (m.flags() == R_PROMO || m.flags() == R_PROMO_CAP) pv_str[4] = 'r';
-                if (m.flags() == B_PROMO || m.flags() == B_PROMO_CAP) pv_str[4] = 'b';
-                if (m.flags() == N_PROMO || m.flags() == N_PROMO_CAP) pv_str[4] = 'n';
-                pv_str[5] = '\0';
-            }
-            if (move_str == std::string(pv_str)) {
+            if (move_str == move_to_uci(m)) {
                 return m;
             }
         }
@@ -198,8 +185,7 @@ namespace UCI {
                     Move m = list.moves[i];
                     board.make_move(m);
                     if (!board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE)) {
-                        std::cout << (char)('a' + (m.from() % 8)) << (char)('1' + (m.from() / 8));
-                        std::cout << (char)('a' + (m.to() % 8)) << (char)('1' + (m.to() / 8)) << " ";
+                        std::cout << move_to_uci(m) << " ";
                     }
                     board.unmake_move(m);
                 }

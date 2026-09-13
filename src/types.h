@@ -2,6 +2,7 @@
 #define TYPES_H
 
 #include <cstdint>
+#include <string>
 
 typedef uint64_t U64;
 
@@ -66,5 +67,26 @@ constexpr uint16_t Q_PROMO_CAP = 15;
 
 inline Color piece_color(Piece p) { return p < B_PAWN ? WHITE : BLACK; }
 inline PieceType piece_type(Piece p) { return static_cast<PieceType>(p % 6); }
+
+// Formats a Move as a UCI algebraic string (e.g. "e2e4", "a7a8q"). Was
+// hand-duplicated (with inconsistent promotion handling) in search.cpp and
+// uci.cpp at every place a move gets printed to the GUI -- kept as one
+// definition so future promotion/format tweaks can't desync between them.
+inline std::string move_to_uci(Move m) {
+    if (!m.is_valid()) return "0000";
+    std::string s;
+    s += char('a' + (m.from() % 8));
+    s += char('1' + (m.from() / 8));
+    s += char('a' + (m.to() % 8));
+    s += char('1' + (m.to() / 8));
+    uint16_t f = m.flags();
+    if (f >= N_PROMO) {
+        if (f == Q_PROMO || f == Q_PROMO_CAP) s += 'q';
+        else if (f == R_PROMO || f == R_PROMO_CAP) s += 'r';
+        else if (f == B_PROMO || f == B_PROMO_CAP) s += 'b';
+        else if (f == N_PROMO || f == N_PROMO_CAP) s += 'n';
+    }
+    return s;
+}
 
 #endif

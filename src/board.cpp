@@ -5,6 +5,19 @@
 #include <iostream>
 #include <sstream>
 
+// Whether a pawn of `side` sitting on `pawns_bb` can actually capture en
+// passant on `ep_sq` -- i.e. whether the ep Zobrist key should be part of
+// the hash. Was hand-duplicated (compute_hash, and twice in make_move for
+// the outgoing and incoming ep square) with the same cap_left/cap_right
+// mask-and-shift; any future edge-case fix here had to be replicated
+// correctly in all three spots or compute_hash() and the incremental
+// make_move path would silently disagree on the hash.
+static inline bool ep_is_capturable(Color side, U64 pawns_bb, Square ep_sq) {
+    U64 cap_left  = (side == WHITE) ? ((pawns_bb << 7) & 0x7F7F7F7F7F7F7F7FULL) : ((pawns_bb >> 9) & 0x7F7F7F7F7F7F7F7FULL);
+    U64 cap_right = (side == WHITE) ? ((pawns_bb << 9) & 0xFEFEFEFEFEFEFEFEULL) : ((pawns_bb >> 7) & 0xFEFEFEFEFEFEFEFEULL);
+    return (cap_left | cap_right) & (1ULL << ep_sq);
+}
+
 Board::Board() {
     state_history.resize(1024);
     set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
@@ -52,9 +65,7 @@ void Board::compute_hash() {
         // Only include the en-passant key if a pawn of the side to move
         // can actually capture en passant (matches Book::compute_polyglot_hash).
         U64 ep_pawns = pieces[(side_to_move == WHITE) ? W_PAWN : B_PAWN];
-        U64 cap_left = (side_to_move == WHITE) ? ((ep_pawns << 7) & 0x7F7F7F7F7F7F7F7FULL) : ((ep_pawns >> 9) & 0x7F7F7F7F7F7F7F7FULL);
-        U64 cap_right = (side_to_move == WHITE) ? ((ep_pawns << 9) & 0xFEFEFEFEFEFEFEFEULL) : ((ep_pawns >> 7) & 0xFEFEFEFEFEFEFEFEULL);
-        if ((cap_left | cap_right) & (1ULL << en_passant)) {
+        if (ep_is_capturable(side_to_move, ep_pawns, en_passant)) {
             hash_key ^= Zobrist::enpassant_keys[en_passant % 8];
         }
     }
@@ -189,9 +200,19 @@ bool Board::is_in_check(Color c) const {
 }
 
 void Board::make_move(Move m) {
-    // Clamp into range instead of writing out of bounds in the (extremely
-    // rare) case a game/search line exceeds state_history's capacity.
-    int hist_idx = (state_ply < 1024) ? state_ply : 1023;
+    // state_ply is a combined game-ply + search-ply counter (see board.h),
+    // so it's unbounded in principle: a long game plus deep search can push
+    // it past any fixed capacity. Used to clamp to the last slot instead of
+    // growing, which silently aliased unrelated plies onto the same index --
+    // corrupting hash_key/pawn_key/material AND the saved NNUE accumulator
+    // snapshot on unmake_move, and was read with NO clamp at all from
+    // search.cpp's is_draw() (real out-of-bounds vector access). Grow
+    // instead: this only reallocates O(log n) times over the vector's
+    // lifetime (doubling), so it doesn't cost anything on the hot path.
+    if (state_ply >= (int)state_history.size()) {
+        state_history.resize(state_history.size() * 2);
+    }
+    int hist_idx = state_ply;
     state_history[hist_idx] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE, accum};
@@ -215,9 +236,7 @@ void Board::make_move(Move m) {
     bool old_ep_capturable = false;
     if (en_passant != NO_SQ) {
         U64 ep_pawns = pieces[(us == WHITE) ? W_PAWN : B_PAWN];
-        U64 cap_left = (us == WHITE) ? ((ep_pawns << 7) & 0x7F7F7F7F7F7F7F7FULL) : ((ep_pawns >> 9) & 0x7F7F7F7F7F7F7F7FULL);
-        U64 cap_right = (us == WHITE) ? ((ep_pawns << 9) & 0xFEFEFEFEFEFEFEFEULL) : ((ep_pawns >> 7) & 0xFEFEFEFEFEFEFEFEULL);
-        old_ep_capturable = (cap_left | cap_right) & (1ULL << en_passant);
+        old_ep_capturable = ep_is_capturable(us, ep_pawns, en_passant);
     }
 
     state_history[hist_idx].captured = captured;
@@ -304,9 +323,7 @@ void Board::make_move(Move m) {
     if (flags == DOUBLE_PAWN) {
         en_passant = (us == WHITE) ? static_cast<Square>(to - 8) : static_cast<Square>(to + 8);
         U64 new_ep_pawns = pieces[(them == WHITE) ? W_PAWN : B_PAWN];
-        U64 new_cap_left = (them == WHITE) ? ((new_ep_pawns << 7) & 0x7F7F7F7F7F7F7F7FULL) : ((new_ep_pawns >> 9) & 0x7F7F7F7F7F7F7F7FULL);
-        U64 new_cap_right = (them == WHITE) ? ((new_ep_pawns << 9) & 0xFEFEFEFEFEFEFEFEULL) : ((new_ep_pawns >> 7) & 0xFEFEFEFEFEFEFEFEULL);
-        if ((new_cap_left | new_cap_right) & (1ULL << en_passant)) {
+        if (ep_is_capturable(them, new_ep_pawns, en_passant)) {
             hash_key ^= Zobrist::enpassant_keys[en_passant % 8];
         }
     }
@@ -342,8 +359,9 @@ void Board::make_move(Move m) {
 
 void Board::unmake_move(Move m) {
     state_ply--;
-    int hist_idx = (state_ply < 1024) ? state_ply : 1023;
-    State state = state_history[hist_idx];
+    // No clamp needed: this index was necessarily grown for in make_move
+    // when this same ply was pushed (see the growth check there).
+    State state = state_history[state_ply];
     
     Square from = m.from();
     Square to = m.to();

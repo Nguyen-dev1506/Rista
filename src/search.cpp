@@ -812,16 +812,7 @@ namespace Search {
             uint16_t book_move = Book::get_move(board);
             if (book_move != 0) {
                 Move m(book_move);
-                std::cout << "bestmove ";
-                std::cout << (char)('a' + (m.from() % 8)) << (char)('1' + (m.from() / 8));
-                std::cout << (char)('a' + (m.to() % 8)) << (char)('1' + (m.to() / 8));
-                if (m.flags() >= N_PROMO) {
-                    if (m.flags() == Q_PROMO || m.flags() == Q_PROMO_CAP) std::cout << 'q';
-                    if (m.flags() == R_PROMO || m.flags() == R_PROMO_CAP) std::cout << 'r';
-                    if (m.flags() == B_PROMO || m.flags() == B_PROMO_CAP) std::cout << 'b';
-                    if (m.flags() == N_PROMO || m.flags() == N_PROMO_CAP) std::cout << 'n';
-                }
-                std::cout << std::endl;
+                std::cout << "bestmove " << move_to_uci(m) << std::endl;
                 return;
             }
         }
@@ -853,16 +844,14 @@ namespace Search {
                 unsigned from = TB_GET_FROM(move);
                 unsigned to = TB_GET_TO(move);
                 unsigned promotes = TB_GET_PROMOTES(move);
+                uint16_t promo_flag = QUIET;
+                if (promotes == TB_PROMOTES_QUEEN) promo_flag = Q_PROMO;
+                else if (promotes == TB_PROMOTES_ROOK) promo_flag = R_PROMO;
+                else if (promotes == TB_PROMOTES_BISHOP) promo_flag = B_PROMO;
+                else if (promotes == TB_PROMOTES_KNIGHT) promo_flag = N_PROMO;
+                Move m(static_cast<Square>(from), static_cast<Square>(to), promo_flag);
                 std::cout << "info string Syzygy TB hit!" << std::endl;
-                std::cout << "bestmove " << (char)('a' + (from % 8)) << (char)('1' + (from / 8))
-                          << (char)('a' + (to % 8)) << (char)('1' + (to / 8));
-                if (promotes != TB_PROMOTES_NONE) {
-                    if (promotes == TB_PROMOTES_QUEEN) std::cout << 'q';
-                    if (promotes == TB_PROMOTES_ROOK) std::cout << 'r';
-                    if (promotes == TB_PROMOTES_BISHOP) std::cout << 'b';
-                    if (promotes == TB_PROMOTES_KNIGHT) std::cout << 'n';
-                }
-                std::cout << std::endl;
+                std::cout << "bestmove " << move_to_uci(m) << std::endl;
                 return;
             }
         }
@@ -970,20 +959,7 @@ namespace Search {
                         if (pv_move == 0) break;
                         
                         Move m(pv_move);
-                        char pv_str[6];
-                        pv_str[0] = 'a' + (m.from() % 8);
-                        pv_str[1] = '1' + (m.from() / 8);
-                        pv_str[2] = 'a' + (m.to() % 8);
-                        pv_str[3] = '1' + (m.to() / 8);
-                        pv_str[4] = '\0';
-                        if (m.flags() >= N_PROMO) {
-                            if (m.flags() == Q_PROMO || m.flags() == Q_PROMO_CAP) pv_str[4] = 'q';
-                            if (m.flags() == R_PROMO || m.flags() == R_PROMO_CAP) pv_str[4] = 'r';
-                            if (m.flags() == B_PROMO || m.flags() == B_PROMO_CAP) pv_str[4] = 'b';
-                            if (m.flags() == N_PROMO || m.flags() == N_PROMO_CAP) pv_str[4] = 'n';
-                            pv_str[5] = '\0';
-                        }
-                        std::cout << pv_str << " ";
+                        std::cout << move_to_uci(m) << " ";
                         
                         temp.make_move(m);
                     }
@@ -1031,16 +1007,7 @@ namespace Search {
         }
 
         Move m(best_move);
-        std::cout << "bestmove ";
-        std::cout << (char)('a' + (m.from() % 8)) << (char)('1' + (m.from() / 8));
-        std::cout << (char)('a' + (m.to() % 8)) << (char)('1' + (m.to() / 8));
-        if (m.flags() >= N_PROMO) {
-            if (m.flags() == Q_PROMO || m.flags() == Q_PROMO_CAP) std::cout << 'q';
-            if (m.flags() == R_PROMO || m.flags() == R_PROMO_CAP) std::cout << 'r';
-            if (m.flags() == B_PROMO || m.flags() == B_PROMO_CAP) std::cout << 'b';
-            if (m.flags() == N_PROMO || m.flags() == N_PROMO_CAP) std::cout << 'n';
-        }
-        std::cout << std::endl;
+        std::cout << "bestmove " << move_to_uci(m) << std::endl;
     }
 
     uint64_t perft(Board& board, int depth) {
