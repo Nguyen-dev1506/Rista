@@ -222,6 +222,14 @@ namespace Eval {
                 U64 front = get_front_span(color, static_cast<Square>(sq));
                 if ((opp_pawns & front) == 0) {
                     set_bit(e.passed[color], static_cast<Square>(sq));
+                } else {
+                    Square stop_sq = static_cast<Square>((color == WHITE) ? (sq + 8) : (sq - 8));
+                    bool stop_attacked = (Bitboards::PawnAttacks[color][stop_sq] & opp_pawns) != 0;
+                    bool no_support = (our_pawns & adj_files & ~front) == 0;
+                    if (stop_attacked && no_support) {
+                        e.mg[color] -= 12;
+                        e.eg[color] -= 20;
+                    }
                 }
             }
         }
@@ -465,31 +473,34 @@ namespace Eval {
                             // King Danger from enemy pieces attacking king ring
                             U64 king_ring = Bitboards::KingAttacks[sq];
                             int attack_units = 0;
+                            int num_attackers = 0;
                             
                             U64 opp_knights = board.pieces[(color == WHITE) ? B_KNIGHT : W_KNIGHT];
                             while (opp_knights) {
                                 int n_sq = pop_lsb(opp_knights);
-                                if (Bitboards::KnightAttacks[n_sq] & king_ring) attack_units += 2;
+                                if (Bitboards::KnightAttacks[n_sq] & king_ring) { attack_units += 2; num_attackers++; }
                             }
                             U64 opp_bishops = board.pieces[(color == WHITE) ? B_BISHOP : W_BISHOP];
                             while (opp_bishops) {
                                 int b_sq = pop_lsb(opp_bishops);
-                                if (Magic::get_bishop_attacks(static_cast<Square>(b_sq), board.occ()) & king_ring) attack_units += 2;
+                                if (Magic::get_bishop_attacks(static_cast<Square>(b_sq), board.occ()) & king_ring) { attack_units += 2; num_attackers++; }
                             }
                             U64 opp_rooks = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK];
                             while (opp_rooks) {
                                 int r_sq = pop_lsb(opp_rooks);
-                                if (Magic::get_rook_attacks(static_cast<Square>(r_sq), board.occ()) & king_ring) attack_units += 3;
+                                if (Magic::get_rook_attacks(static_cast<Square>(r_sq), board.occ()) & king_ring) { attack_units += 3; num_attackers++; }
                             }
                             U64 opp_queens = board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
                             while (opp_queens) {
                                 int q_sq = pop_lsb(opp_queens);
-                                if (Magic::get_queen_attacks(static_cast<Square>(q_sq), board.occ()) & king_ring) attack_units += 5;
+                                if (Magic::get_queen_attacks(static_cast<Square>(q_sq), board.occ()) & king_ring) { attack_units += 5; num_attackers++; }
                             }
                             
-                            if (attack_units > 0) {
+                            if (num_attackers >= 2 && attack_units > 0) {
                                 const int danger_table[15] = {0, 0, 10, 20, 35, 55, 80, 110, 145, 185, 230, 280, 335, 400, 470};
                                 ks_penalty += danger_table[std::min(14, attack_units)];
+                            } else if (num_attackers == 1) {
+                                ks_penalty += attack_units * 3; // Mild linear penalty for lone attacker
                             }
                             
                             // Cap the penalty so engine does not sacrifice full pieces just for king safety

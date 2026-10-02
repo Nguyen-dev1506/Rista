@@ -137,12 +137,18 @@ namespace Search {
         }
     }
 
-    bool is_draw(const Board& board) {
+    bool is_draw(const Board& board, int ply) {
         if (board.half_moves >= 100) return true;
+        int root_state_ply = board.state_ply - ply;
         int end = std::max(0, board.state_ply - board.half_moves);
+        int count = 0;
         for (int i = board.state_ply - 2; i >= end; i -= 2) {
             if (board.state_history[i].hash == board.hash_key) {
-                return true;
+                // If repeated within the current search path, it's an infinite cycle -> immediate draw
+                if (i >= root_state_ply) return true;
+                // If repeated from actual game history, need 2 prior occurrences to make it 3-fold
+                count++;
+                if (count >= 2) return true;
             }
         }
         return false;
@@ -407,7 +413,7 @@ namespace Search {
         // (luong phu dao sau hon 1 tang) day la mot OOB cho san.
         if (ply >= 127) return Eval::evaluate(board);
 
-        if (ply > 0 && is_draw(board)) return 0;
+        if (ply > 0 && is_draw(board, ply)) return 0;
 
         bool is_pv = (beta - alpha > 1);
 
@@ -491,7 +497,7 @@ namespace Search {
             int margin = 100 * depth;
             if (improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 50;
             if (eval - margin >= beta) {
-                return eval;
+                return eval - margin;
             }
         }
 
@@ -551,7 +557,7 @@ namespace Search {
             if (TT.probe_for_singular(board.hash_key, s_depth, s_score, s_flag, ply)) {
                 if (s_depth >= depth - 3 && (s_flag == TT_BETA || s_flag == TT_EXACT)) {
                     int r_depth = depth / 2;
-                    int margin = 30; // 0.3 pawns
+                    int margin = 2 * depth; // Dynamic margin scaled with depth
                     int s_beta = s_score - margin;
                     
                     int s_res = negamax(board, r_depth, ply, s_beta - 1, s_beta, false, root_depth, tt_move);
