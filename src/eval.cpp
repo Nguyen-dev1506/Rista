@@ -341,7 +341,10 @@ namespace Eval {
                             
                             U64 opp_major_minor = board.occ(opp) & ~opp_pawns & ~board.pieces[(opp == WHITE) ? W_KING : B_KING];
 
-                            if (opp_major_minor == 0 && opp_dist > eff_dist_to_prom) {
+                            Square prom_sq = static_cast<Square>((color == WHITE) ? (sq % 8 + 56) : (sq % 8));
+                            int opp_dist_to_prom = chebyshev(prom_sq, opp_king);
+
+                            if (opp_major_minor == 0 && opp_dist_to_prom > eff_dist_to_prom) {
                                 // Enemy king cannot catch the pawn, and has no pieces to stop it!
                                 bonus_eg += 250; // Massive bonus
                             }
@@ -531,20 +534,20 @@ namespace Eval {
         int egScore = eg[WHITE] - eg[BLACK];
         
         // 3. Endgame King Mating Net (Push to edge)
-        if (gamePhase <= 2) {
-            if (egScore > 400) { // White is winning
-                int opp_king_r = b_king_sq / 8;
-                int opp_king_f = b_king_sq % 8;
-                int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
-                egScore += (7 - edge_dist) * 10;
-                egScore += (7 - chebyshev(w_king_sq, b_king_sq)) * 5; // Bring our king closer
-            } else if (egScore < -400) { // Black is winning
-                int opp_king_r = w_king_sq / 8;
-                int opp_king_f = w_king_sq % 8;
-                int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
-                egScore -= (7 - edge_dist) * 10;
-                egScore -= (7 - chebyshev(b_king_sq, w_king_sq)) * 5;
-            }
+        bool b_bare_king = (board.occ(BLACK) == board.pieces[B_KING]);
+        bool w_bare_king = (board.occ(WHITE) == board.pieces[W_KING]);
+        if (egScore > 400 && (gamePhase <= 2 || b_bare_king)) { // White is winning
+            int opp_king_r = b_king_sq / 8;
+            int opp_king_f = b_king_sq % 8;
+            int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
+            egScore += (7 - edge_dist) * 10;
+            egScore += (7 - chebyshev(w_king_sq, b_king_sq)) * 5; // Bring our king closer
+        } else if (egScore < -400 && (gamePhase <= 2 || w_bare_king)) { // Black is winning
+            int opp_king_r = w_king_sq / 8;
+            int opp_king_f = w_king_sq % 8;
+            int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
+            egScore -= (7 - edge_dist) * 10;
+            egScore -= (7 - chebyshev(b_king_sq, w_king_sq)) * 5;
         }
 
         // 4. Endgame Scaling (Drawish positions)

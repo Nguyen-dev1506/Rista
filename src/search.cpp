@@ -330,16 +330,27 @@ namespace Search {
             Move m = list.moves[i];
             
             bool is_capture = (m.flags() == CAPTURE || m.flags() == EP_CAPTURE || m.flags() >= N_PROMO_CAP);
-            if (!in_check && is_capture) {
-                int captured_val = 100;
-                Piece victim = board.piece_on(m.to());
-                if (victim != EMPTY_PIECE) captured_val = Eval::PieceValueMG[piece_type(victim)];
-                if (m.flags() >= N_PROMO) captured_val += Eval::PieceValueMG[QUEEN] - 100;
+            bool is_promo = (m.flags() >= N_PROMO);
+
+            // In quiescence, ignore quiet minor underpromotions (Rook/Bishop) to prevent tree explosion
+            if (!in_check && is_promo && (m.flags() == R_PROMO || m.flags() == B_PROMO)) {
+                continue;
+            }
+
+            if (!in_check && (is_capture || is_promo)) {
+                int gain_val = 0;
+                if (is_capture) {
+                    Piece victim = board.piece_on(m.to());
+                    gain_val += (victim != EMPTY_PIECE) ? Eval::PieceValueMG[piece_type(victim)] : 100;
+                }
+                if (is_promo) {
+                    gain_val += Eval::PieceValueMG[QUEEN] - 100;
+                }
                 
-                if (stand_pat + captured_val + 200 <= alpha) {
+                if (stand_pat + gain_val + 200 <= alpha) {
                     continue;
                 }
-                if (see(board, m) < 0) {
+                if (is_capture && see(board, m) < 0) {
                     continue;
                 }
             }
