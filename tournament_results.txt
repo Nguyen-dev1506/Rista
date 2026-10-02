@@ -1,0 +1,43 @@
+============================================================
+GIAI DAU NOI BO RISTA - ROUND ROBIN
+Bat dau: 2026-09-20 19:12:21
+Thoi gian/nuoc: 0.5s | Van/cap: 4
+============================================================
+
+Danh sach chien binh:
+  1. Rista_New_Attacker
+  2. Rista_Stable_HCE
+  3. Rista_NNUE
+  4. Rista_Before_Fix
+  5. Rista_Stable_Sep12
+
+
+--- Cap 1: Rista_New_Attacker  vs  Rista_Stable_HCE ---
+  Van 1: Rista_New_Attacker(Trang) vs Rista_Stable_HCE(Den) -> HOA
+  Van 2: Rista_Stable_HCE(Trang) vs Rista_New_Attacker(Den) -> HOA
+  Van 3: Rista_New_Attacker(Trang) vs Rista_Stable_HCE(Den) -> THANG: Rista_New_Attacker
+  Van 4: Rista_Stable_HCE(Trang) vs Rista_New_Attacker(Den) -> THANG: Rista_Stable_HCE
+
+--- Cap 2: Rista_New_Attacker  vs  Rista_NNUE ---
+  Van 1: Rista_New_Attacker(Trang) vs Rista_NNUE(Den) -> THANG: Rista_New_Attacker
+  Van 2: Rista_NNUE(Trang) vs Rista_New_Attacker(Den) -> THANG: Rista_New_Attacker
+  Van 3: Rista_New_Attacker(Trang) vs Rista_NNUE(Den) -> THANG: Rista_New_Attacker
+  Van 4: Rista_NNUE(Trang) vs Rista_New_Attacker(Den) -> THANG: Rista_New_Attacker
+
+--- Cap 3: Rista_New_Attacker  vs  Rista_Before_Fix ---
+  Van 1: Rista_New_Attacker(Trang) vs Rista_Before_Fix(Den) -> HOA
+  Van 2: Rista_Before_Fix(Trang) vs Rista_New_Attacker(Den) -> HOA
+  Van 3: Rista_New_Attacker(Trang) vs Rista_Before_Fix(Den) -> THANG: Rista_New_Attacker
+  Van 4: Rista_Before_Fix(Trang) vs Rista_New_Attacker(Den) -> THANG: Rista_New_Attacker
+
+--- Cap 4: Rista_New_Attacker  vs  Rista_Stable_Sep12 ---
+  Van 1: Rista_New_Attacker(Trang) vs Rista_Stable_Sep12(Den) -> HOA
+  Van 2: Rista_Stable_Sep12(Trang) vs Rista_New_Attacker(Den) -> HOA
+  Van 3: Rista_New_Attacker(Trang) vs Rista_Stable_Sep12(Den) -> THANG: Rista_Stable_Sep12
+  Van 4: Rista_Stable_Sep12(Trang) vs Rista_New_Attacker(Den) -> THANG: Rista_New_Attacker
+
+--- Cap 5: Rista_Stable_HCE  vs  Rista_NNUE ---
+  Van 1: Rista_Stable_HCE(Trang) vs Rista_NNUE(Den) -> THANG: Rista_Stable_HCE
+  [WARN] Loi trong van 2:  - tinh la Hoa
+  Van 2: Rista_NNUE(Trang) vs Rista_Stable_HCE(Den) -> HOA
+  Van 3: Rista_Stable_HCE(Trang) vs Rista_NNUE(Den) -> THANG: Rista_Stable_HCE

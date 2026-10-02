@@ -1,0 +1,232 @@
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "1"]
+[White "Rista"]
+[Black "Fruit"]
+[Result "0-1"]
+[ECO "A05"]
+[GameDuration "00:00:01"]
+[GameEndTime "2026-09-19T18:37:55.250 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:37:54.146 SE Asia Standard Time"]
+[Opening "Reti Opening"]
+[PlyCount "26"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+
+1. Nf3 Nf6 {+0.01/1 0s} 2. c4 e6 {+0.01/1 0.001s} 3. Nc3 d5 {+0.01/1 0s} 4. d4
+Be7 {+0.01/1 0s} 5. Bg5 h6 {+0.01/1 0s} 6. Bh4 O-O {+0.01/1 0s} 7. e3
+b6 {+0.01/1 0s} 8. cxd5 Nxd5 {+0.01/1 0s} 9. Bxe7 Qxe7 {+0.01/1 0.001s} 10. Rc1
+Bb7 {+0.01/1 0s} 11. Nxd5 Bxd5 {+0.01/1 0s} 12. Be2 c5 {+0.01/1 0s} 13. dxc5
+Rd8 {+0.01/1 0s, White loses on time} 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "2"]
+[White "Fruit"]
+[Black "Rista"]
+[Result "1-0"]
+[ECO "B32"]
+[GameDuration "00:00:02"]
+[GameEndTime "2026-09-19T18:37:57.302 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:37:55.250 SE Asia Standard Time"]
+[Opening "Sicilian"]
+[PlyCount "19"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "Labourdonnais-Loewenthal (Kalashnikov) variation"]
+
+1. e4 {+0.01/1 0s} c5 2. Nf3 {+0.01/1 0s} Nc6 3. d4 {+0.01/1 0s} cxd4
+4. Nxd4 {+0.01/1 0s} e5 5. Nb5 {+0.01/1 0s} d6 6. c4 {+0.01/1 0s} Be7
+7. N1c3 {+0.01/1 0s} a6 8. Na3 {+0.01/1 0s} Be6 9. Nc2 {+0.01/1 0s} Rc8
+10. Be2 {-0.39/11 0.99s, Black loses on time} 1-0
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "3"]
+[White "Rista"]
+[Black "Fruit"]
+[Result "0-1"]
+[ECO "E38"]
+[GameDuration "00:00:01"]
+[GameEndTime "2026-09-19T18:37:58.470 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:37:57.304 SE Asia Standard Time"]
+[Opening "Nimzo-Indian"]
+[PlyCount "18"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "Classical, 4...c5"]
+
+1. d4 Nf6 {+0.01/1 0.001s} 2. c4 e6 {+0.01/1 0.001s} 3. Nc3 Bb4 {+0.01/1 0s}
+4. Qc2 c5 {+0.01/1 0.001s} 5. dxc5 Bxc5 {+0.01/1 0.001s} 6. Nf3
+Qb6 {+0.01/1 0.001s} 7. e3 Qc7 {+0.01/1 0.001s} 8. b3 a6 {+0.01/1 0s} 9. Bb2
+b6 {+0.01/1 0.001s, White loses on time} 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "4"]
+[White "Fruit"]
+[Black "Rista"]
+[Result "0-1"]
+[ECO "A50"]
+[GameDuration "00:00:01"]
+[GameEndTime "2026-09-19T18:37:59.536 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:37:58.471 SE Asia Standard Time"]
+[Opening "Kevitz-Trajkovich defense"]
+[PlyCount "12"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+
+1. d4 {+0.01/1 0s} Nf6 2. c4 {+0.01/1 0s} Nc6 3. Nf3 {+0.01/1 0s} e6
+4. a3 {+0.01/1 0s} d6 5. Nc3 {+0.01/1 0s} g6 6. e4 {+0.01/1 0s}
+Bg7 {White loses on time} 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "5"]
+[White "Rista"]
+[Black "Fruit"]
+[Result "0-1"]
+[ECO "C19"]
+[GameDuration "00:00:01"]
+[GameEndTime "2026-09-19T18:38:00.713 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:37:59.538 SE Asia Standard Time"]
+[Opening "French"]
+[PlyCount "20"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "Winawer, Advance, positional Main line"]
+
+1. e4 e6 {+0.01/1 0.001s} 2. d4 d5 {+0.01/1 0.001s} 3. Nc3 Bb4 {+0.01/1 0s}
+4. e5 c5 {+0.01/1 0.001s} 5. a3 Bxc3+ {+0.01/1 0.001s} 6. bxc3
+Ne7 {+0.01/1 0.001s} 7. Nf3 Qa5 {+0.01/1 0.001s} 8. Bd2 Nbc6 {+0.01/1 0.001s}
+9. Be2 cxd4 {+0.01/1 0.001s} 10. cxd4 Qa4 {+0.01/1 0.001s, White loses on time}
+0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "6"]
+[White "Fruit"]
+[Black "Rista"]
+[Result "1-0"]
+[ECO "B42"]
+[GameDuration "00:00:02"]
+[GameEndTime "2026-09-19T18:38:02.869 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:38:00.716 SE Asia Standard Time"]
+[Opening "Sicilian"]
+[PlyCount "17"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "Kan, 5.Bd3"]
+
+1. e4 {+0.01/1 0s} c5 2. Nf3 {+0.01/1 0.001s} e6 3. d4 {+0.01/1 0.002s} cxd4
+4. Nxd4 {+0.01/1 0.003s} a6 5. Bd3 {+0.01/1 0s} Nf6 6. O-O {+0.01/1 0.001s} Qc7
+7. Nc3 {+0.01/1 0.001s} Bc5 8. Nb3 {+0.01/1 0.001s} Be7
+9. f4 {+0.89/10 1.0s, Black loses on time} 1-0
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "7"]
+[White "Rista"]
+[Black "Fruit"]
+[Result "0-1"]
+[ECO "E15"]
+[GameDuration "00:00:02"]
+[GameEndTime "2026-09-19T18:38:05.184 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:38:02.873 SE Asia Standard Time"]
+[Opening "Queen's Indian"]
+[PlyCount "44"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "Nimzowitsch variation (exaggerated Fianchetto)"]
+
+1. d4 Nf6 {+0.01/1 0.001s} 2. c4 e6 {+0.01/1 0.001s} 3. Nf3 b6 {+0.01/1 0s}
+4. g3 Ba6 {+0.01/1 0.003s} 5. Qa4 Bb7 {+0.01/1 0.001s} 6. Bg2
+c5 {+0.01/1 0.001s} 7. dxc5 Bxc5 {+0.01/1 0.001s} 8. O-O O-O {+0.01/1 0.001s}
+9. Nc3 Be7 {+0.01/1 0s} 10. Bf4 Na6 {+0.01/1 0s} 11. Rfd1 Nc5 {+0.01/1 0.001s}
+12. Qc2 Qc8 {+0.01/1 0s} 13. Rac1 Nce4 {+0.01/1 0s} 14. Nd4
+Nxc3 {+0.01/1 0.001s} 15. Qxc3 a6 {+0.01/1 0.001s} 16. Qb3 Bxg2 {+0.01/1 0.001s}
+17. Kxg2 Qb7+ {+0.01/1 0.001s} 18. Qf3 Ra7 {+0.01/1 0s} 19. Qxb7
+Rxb7 {+0.01/1 0.001s} 20. f3 Rc8 {+0.01/1 0.001s} 21. e4 d6 {+0.01/1 0.002s}
+22. Ne2 e5 {-0.49/11 1.00s, White loses on time} 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "8"]
+[White "Fruit"]
+[Black "Rista"]
+[Result "1-0"]
+[ECO "B63"]
+[GameDuration "00:00:02"]
+[GameEndTime "2026-09-19T18:38:07.537 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:38:05.187 SE Asia Standard Time"]
+[Opening "Sicilian"]
+[PlyCount "49"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "Richter-Rauzer, Rauzer attack, 7...Be7"]
+
+1. e4 {+0.01/1 0s} c5 2. Nf3 {+0.01/1 0s} d6 3. d4 {+0.01/1 0.001s} cxd4
+4. Nxd4 {+0.01/1 0.001s} Nf6 5. Nc3 {+0.01/1 0.001s} Nc6 6. Bg5 {+0.01/1 0.001s}
+e6 7. Qd2 {+0.01/1 0.001s} Be7 8. O-O-O {+0.01/1 0.001s} Nxd4
+9. Qxd4 {+0.01/1 0.001s} O-O 10. f4 {+0.01/1 0.001s} Qa5
+11. Bc4 {+0.01/1 0.001s} Bd7 12. e5 {+0.01/1 0.001s} dxe5
+13. fxe5 {+0.01/1 0.001s} Bc6 14. Bd2 {+0.01/1 0.002s} Nd7
+15. Nd5 {+0.01/1 0.001s} Qd8 16. Nxe7+ {+0.01/1 0.001s} Qxe7
+17. Rhe1 {+0.01/1 0.001s} Rfd8 18. Qg4 {+0.01/1 0.001s} Nf8
+19. Bd3 {+0.01/1 0.001s} Rxd3 20. cxd3 {+0.01/1 0.001s} Qd7
+21. Bb4 {+0.01/1 0.002s} Qd5 22. Bxf8 {+0.01/1 0.001s} Rxf8
+23. Kb1 {+0.01/1 0.001s} Qxg2 24. Qxg2 {+0.01/1 0.001s} Bxg2
+25. Rc1 {+0.53/13 0.99s, Black loses on time} 1-0
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "9"]
+[White "Rista"]
+[Black "Fruit"]
+[Result "0-1"]
+[ECO "E12"]
+[GameDuration "00:00:02"]
+[GameEndTime "2026-09-19T18:38:09.709 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:38:07.538 SE Asia Standard Time"]
+[Opening "Queen's Indian"]
+[PlyCount "16"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+[Variation "4.Nc3"]
+
+1. d4 Nf6 {+0.01/1 0.001s} 2. c4 e6 {+0.01/1 0.001s} 3. Nf3 b6 {+0.01/1 0.001s}
+4. Nc3 Bb7 {+0.01/1 0.001s} 5. Bg5 Be7 {+0.01/1 0.001s} 6. e3
+h6 {+0.01/1 0.002s} 7. Bh4 O-O {+0.01/1 0.001s} 8. Bd3
+c5 {-0.24/10 0.99s, White loses on time} 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.19"]
+[Round "10"]
+[White "Fruit"]
+[Black "Rista"]
+[Result "1-0"]
+[ECO "A41"]
+[GameDuration "00:00:01"]
+[GameEndTime "2026-09-19T18:38:10.911 SE Asia Standard Time"]
+[GameStartTime "2026-09-19T18:38:09.712 SE Asia Standard Time"]
+[Opening "Queen's Pawn"]
+[PlyCount "21"]
+[Termination "time forfeit"]
+[TimeControl "1/move"]
+
+1. d4 {+0.01/1 0.001s} d6 2. e4 {+0.01/1 0.001s} Nf6 3. Nc3 {+0.01/1 0.001s} g6
+4. f4 {+0.01/1 0.001s} Bg7 5. Nf3 {+0.01/1 0.001s} O-O 6. Be2 {+0.01/1 0.002s}
+c5 7. dxc5 {+0.01/1 0.001s} Qa5 8. O-O {+0.01/1 0.001s} Qxc5+
+9. Kh1 {+0.01/1 0.002s} Nc6 10. Bd3 {+0.01/1 0.002s} Bg4
+11. Qe1 {+0.01/1 0.001s, Black loses on time} 1-0
+

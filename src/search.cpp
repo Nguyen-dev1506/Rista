@@ -284,12 +284,20 @@ namespace Search {
         }
     }
 
+    thread_local int local_nodes_count = 0;
+    thread_local int eval_stack[128];
+
     int quiescence(Board& board, int alpha, int beta, int ply) {
-        check_time();
         if (time_over && abort_allowed.load(std::memory_order_relaxed)) return 0;
         if (ply > sel_depth) sel_depth = ply;
         if (ply >= 127) return Eval::evaluate(board);
-        static thread_local int local_nodes_count = 0; local_nodes_count++; if(local_nodes_count >= 1024) { nodes.fetch_add(1024, std::memory_order_relaxed); local_nodes_count = 0; check_time(); }
+        
+        local_nodes_count++; 
+        if(local_nodes_count >= 1024) { 
+            nodes.fetch_add(1024, std::memory_order_relaxed); 
+            local_nodes_count = 0; 
+            check_time(); 
+        }
 
         int original_alpha = alpha;
         uint16_t tt_move = 0;
@@ -371,9 +379,6 @@ namespace Search {
         
         return best_score;
     }
-
-    thread_local int local_nodes_count = 0;
-    thread_local int eval_stack[128];
 
     int negamax(Board& board, int depth, int ply, int alpha, int beta, bool do_null, int root_depth, uint16_t excluded_move) {
         local_nodes_count++;

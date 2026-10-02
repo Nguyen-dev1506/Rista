@@ -1,0 +1,100 @@
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Rista_HCE"]
+[Black "Fruit_2.1"]
+[Result "0-1"]
+
+1. e4 e5 2. Nf3 Nf6 3. Nxe5 Qe7 4. Nf3 Nxe4 5. Be2 Nc6 6. Nc3 d5 7. Nxd5 Qc5 8. Nxc7+ Kd8 9. d4 Qa5+ 10. c3 Qxc7 11. d5 Ne5 12. O-O Ng4 13. h3 Ngxf2 14. Rxf2 Nxf2 15. Kxf2 Bc5+ 16. Nd4 Re8 17. Bg5+ f6 18. Be3 Qe7 19. Qd2 Bd7 20. Bc4 Rc8 21. Re1 Qd6 22. Kf3 Bxd4 23. Qxd4 Qe5 24. Qxe5 Rxe5 25. Bb3 Bb5 26. Rd1 Kd7 27. Rd2 b6 28. Bf4 Re1 29. Bg3 Rf1+ 30. Ke3 f5 31. Kd4 f4 32. Bf2 Kd6 33. Ke4 g5 34. Bd4 Re1+ 35. Kf5 Rg8 36. Kg4 Re2 37. Rxe2 Bxe2+ 38. Kf5 Bd3+ 39. Kf6 Rg6+ 40. Kf7 g4 41. hxg4 Rxg4 42. Bg7 Rxg2 43. Bf8+ Kd7 44. d6 Re2 45. Bd5 f3 46. Bxf3 Rf2 47. Kg7 Rxf3 48. a4 Rxf8 49. Kxf8 h5 50. Kg7 h4 51. a5 h3 52. axb6 axb6 53. Kf6 h2 54. c4 h1=Q 55. Kg5 Qf3 56. b3 Qg3+ 57. Kh5 Qg6+ 58. Kh4 Bf5 59. c5 Qg4# 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Fruit_2.1"]
+[Black "Rista_HCE"]
+[Result "1-0"]
+
+1. e4 c5 2. Nc3 e6 3. Nf3 Nc6 4. Bb5 Nge7 5. O-O Nd4 6. d3 Ng6 7. Bd2 Qf6 8. Nxd4 cxd4 9. Ne2 a6 10. Ba4 b5 11. Bb3 Bd6 12. f4 Qh4 13. g3 Qh3 14. a4 b4 15. Qe1 a5 16. Qf2 Bc5 17. f5 O-O 18. fxg6 hxg6 19. Kh1 Bb7 20. Nf4 Qh7 21. Qg2 Rac8 22. Nh3 Qh5 23. Ng5 f6 24. g4 Qh8 25. Rf3 fxg5 26. Rh3 Qh6 27. Rxh6 gxh6 28. Qh3 Kg7 29. Qg3 Bb6 30. Qe5+ Kh7 31. h4 Rf2 32. hxg5 Bc7 33. Qxd4 Rxd2 34. Qxd7+ Kh8 35. Qd4+ e5 36. Qe3 Bd8 37. Qxd2 Bxg5 38. Qf2 Bf4 39. Qb6 Bc6 40. Be6 Rf8 41. Qxc6 Bg3 42. Qd6 Re8 43. Rf1 h5 44. Rf7 Rg8 45. Qe7 Rg7 46. Qf8+ Kh7 47. Qxg7# 1-0
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Rista_HCE"]
+[Black "Fruit_2.1"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 dxc4 3. e4 c5 4. d5 Nf6 5. Nc3 Qa5 6. Bd2 b5 7. e5 Ng4 8. Nf3 Nd7 9. e6 Nde5 10. Nxe5 Nxe5 11. Qh5 Ng6 12. Qf3 Ne5 13. exf7+ Nxf7 14. d6 Rb8 15. Nd5 c3 16. Nc7+ Kd8 17. Bxc3 b4 18. Qxf7 exd6 19. Bxg7 Bxg7 20. Qxg7 b3+ 21. Kd1 Qa4 22. Qxh8+ Kxc7 23. Qxh7+ Bd7 24. Kc1 Qf4+ 25. Kb1 Rh8 26. Qd3 Bf5 27. axb3 Qxf2 28. h4 c4 29. bxc4 Rb8 30. Rxa7+ Kd8 31. Ra2 Qe1+ 32. Kc2 Bxd3+ 33. Kxd3 Qb1+ 34. Ke3 Qxa2 35. b4 Rxb4 36. Kf4 Qf2+ 37. Kg4 Rb7 38. Bd3 Rg7+ 39. Kh5 Qf7+ 40. Kh6 Qg8 41. Rh3 Qh8+ 42. Bh7 Qxh7# 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Fruit_2.1"]
+[Black "Rista_HCE"]
+[Result "0-1"]
+
+1. d4 Nf6 2. Nc3 d5 3. Bf4 c5 4. Nf3 cxd4 5. Nxd4 Nbd7 6. Nf3 e6 7. e3 Bb4 8. Be2 Ne4 9. Qd4 Bxc3+ 10. bxc3 f6 11. h3 e5 12. Qxd5 Nxc3 13. Qe6+ Qe7 14. Qc4 Nxe2 15. Bh2 Qc5 16. Qe6+ Kf8 17. Kxe2 Nb6 18. Qb3 Qe7 19. Rhd1 Be6 20. Qc3 Rc8 21. Qa5 Rxc2+ 22. Kf1 Kf7 23. Qxa7 Rb2 24. Rd2 Rxd2 25. Nxd2 Rd8 26. Nf3 Nc4 27. Kg1 Nd2 28. Nxd2 Rxd2 29. a4 Qb4 30. Rc1 Bd5 31. Kh1 Qh4 32. e4 Qxe4 33. f3 Qe2 34. Qg1 Bxf3 35. Rc7+ Ke6 36. Rxg7 Rd1 37. gxf3 Qxf3+ 38. Rg2 Rxg1+ 39. Kxg1 Qe3+ 40. Kf1 Qxh3 41. Bg3 e4 42. Kg1 e3 43. a5 Qh5 44. Be1 Qd1 45. Kf1 Qf3+ 46. Kg1 e2 47. Bf2 Qe3 48. Kh2 Qf4+ 49. Kg1 Qc1+ 50. Kh2 e1=Q 51. Bxe1 Qxe1 52. Ra2 Kf5 53. Kg2 h5 54. a6 bxa6 55. Ra3 h4 56. Ra2 Qe4+ 57. Kh2 Qe5+ 58. Kg1 Qd4+ 59. Kh2 Qd6+ 60. Kg1 h3 61. Rf2+ Kg4 62. Re2 Qd1+ 63. Kf2 h2 64. Re4+ Kg5 65. Re1 Qd2+ 66. Kg3 Qxe1+ 67. Kxh2 Qd2+ 68. Kg3 Qe2 69. Kh3 Kf4 70. Kh4 Qg4# 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Rista_HCE"]
+[Black "Fruit_2.1"]
+[Result "1/2-1/2"]
+
+1. c4 e5 2. Nc3 Nc6 3. g3 Nf6 4. Nf3 Bb4 5. Nd5 Bc5 6. Bg2 O-O 7. O-O d6 8. d3 Nxd5 9. cxd5 Nd4 10. Nxd4 Bxd4 11. e3 Bb6 12. e4 Bd7 13. Qh5 Bb5 14. Qf3 a5 15. a4 Bd7 16. Kh1 Qe8 17. Be3 Bxe3 18. fxe3 Bxa4 19. d4 Bb5 20. Rf2 Qe7 21. Qh5 g6 22. Qh6 f6 23. Rc1 Rf7 24. b3 a4 25. bxa4 Rxa4 26. Rb2 Ba6 27. Rd2 Kh8 28. Rdc2 Qd8 29. Rd1 Bc4 30. Rf2 Qa8 31. Bf3 Ra1 32. Kg2 Rxd1 33. Bxd1 Qa1 34. dxe5 Qxd1 35. e6 Rg7 36. e7 Bb5 37. Rxf6 Rg8 38. Rf8 Qe2+ 39. Kg1 Qe1+ 40. Kg2 Qe2+ 41. Kg1 Qe1+ 42. Kg2 1/2-1/2
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Fruit_2.1"]
+[Black "Rista_HCE"]
+[Result "0-1"]
+
+1. Nf3 d5 2. Nc3 Nf6 3. e3 Nc6 4. d4 g6 5. Bd3 Bg7 6. O-O O-O 7. a3 a6 8. b3 Be6 9. Bb2 Kh8 10. Ng5 Bg4 11. f3 Bh5 12. a4 Nb4 13. Ba3 Nxd3 14. Qxd3 h6 15. Nxf7+ Rxf7 16. g4 Kh7 17. gxh5 Nxh5 18. Kh1 Rf5 19. Rg1 Qd7 20. Rg4 Bf6 21. Rag1 Rg8 22. Nxd5 Qxd5 23. e4 Rxf3 24. Qxf3 Qxd4 25. Rd1 Qe5 26. Bb4 Rf8 27. Rd7 Bg7 28. Qe2 Nf4 29. Rxf4 Qxf4 30. Rxe7 Qc1+ 31. Kg2 Qg5+ 32. Kh1 c5 33. Rxg7+ Kxg7 34. Bc3+ Kh7 35. a5 Qh4 36. Kg2 Rf4 37. e5 Qg5+ 38. Kh1 Qf5 39. Kg1 g5 40. Qd3 Rg4+ 41. Kh1 Qe4+ 42. Qxe4+ Rxe4 43. Kg1 Re2 44. e6 Kg6 45. Kf1 Rxe6 46. Kf2 g4 47. Bd2 c4 48. b4 h5 49. Be3 h4 50. Bf4 c3 51. Bb8 Re4 52. Bd6 Kf5 53. Bb8 h3 54. Bg3 Kf6 55. Bh4+ Ke6 56. Bg3 Kd5 57. Bc7 Rxb4 58. Kg3 Ke6 59. Bb8 Kf5 60. Kf2 Rb2 61. Ke3 Rxc2 62. Kd3 Rg2 63. Kxc3 g3 64. Bxg3 Rxg3+ 65. hxg3 h2 66. Kd4 h1=Q 67. Kc4 Qc6+ 68. Kd4 Qd6+ 69. Kc4 Qxg3 70. Kb4 Qd6+ 71. Kc4 Qc6+ 72. Kd3 Qd5+ 73. Ke3 Kg4 74. Ke2 Qe4+ 75. Kd2 Qd4+ 76. Kc2 Qc5+ 77. Kd2 Qxa5+ 78. Kc2 Qc5+ 79. Kb3 Qd5+ 80. Kc3 Qe5+ 81. Kd3 Qg3+ 82. Kc4 Qd6 83. Kc3 Qd5 84. Kc2 Qc4+ 85. Kb2 Qb4+ 86. Kc2 Qb5 87. Kd2 Qb2+ 88. Ke3 Qc3+ 89. Ke4 Qb4+ 90. Kd5 Qb3+ 91. Kd4 Qa4+ 92. Kd3 Qf4 93. Kc3 Qe3+ 94. Kc4 Qc1+ 95. Kd3 Qf1+ 96. Kd4 Qf6+ 97. Kd5 Qd8+ 98. Ke4 Qe8+ 99. Kd4 Qd7+ 100. Ke3 Qe6+ 101. Kd4 Qf5 102. Ke3 Qd5 103. Ke2 Kf4 104. Kf1 Kf3 105. Ke1 Qd4 106. Kf1 Qd1# 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Rista_HCE"]
+[Black "Fruit_2.1"]
+[Result "*"]
+
+1. e4 e6 2. d4 Nf6 3. e5 Nd5 4. c4 Nb4 5. a3 N4c6 6. Nc3 d6 7. Nf3 dxe5 8. d5 Ne7 9. Nxe5 Ng6 10. Nxg6 hxg6 11. Be3 exd5 12. Qxd5 Qxd5 13. Nxd5 Na6 14. Rd1 c6 15. Nc3 Bc5 16. Bf4 Be6 17. Be2 Rd8 18. Rxd8+ Kxd8 19. O-O Ke7 20. Ne4 Bf5 21. Nxc5 Nxc5 22. Be3 b6 23. Re1 Ne6 24. Bf3 Kd6 25. g4 Bc2 26. Rc1 Ba4 27. Rc3 c5 28. Rd3+ Kc7 29. Bd5 Bd7 30. b4 g5 31. f3 f6 32. Rd1 Re8 33. Kf2 Rh8 34. Kg3 Nf4 35. Bxf4+ gxf4+ 36. Kxf4 Rxh2 37. bxc5 bxc5 38. Rb1 a5 39. Kg3 Re2 40. Rh1 Re3 41. Rh7 Re7 42. Rh8 Re3 43. Rg8 g5 44. a4 Bxa4 45. Ra8 Bc6 46. Bxc6 Kxc6 47. Rxa5 Kb6 48. Ra8 Re6 49. Kf2 Kc7 50. Ra7+ Kd6 51. Ra5 Kc6 52. Ra1 Kd7 53. Kg3 Kc7 54. Ra7+ Kb6 55. Ra8 Kc7 56. Ra5 Kb6 57. Rb5+ Kc6 58. Rb1 Kc7 59. Rd1 Kc6 60. Rd8 Kc7 61. Rd5 Kc6 62. Rd1 Re7 63. Rd8 Re6 64. Rc8+ Kb6 65. Kf2 Rd6 66. Rb8+ Kc7 67. Rf8 Kc6 68. Kg3 Kb6 69. Rb8+ Kc7 70. Re8 Rd4 71. Re6 Rf4 72. Ra6 Kd7 73. Kg2 Ke7 74. Ra4 Kd6 75. Kf2 Ke5 76. Ke3 f5 77. gxf5 Kxf5 78. Ra7 Rxc4 79. Rf7+ Kg6 80. Rc7 Rc3+ 81. Ke4 Rc1 82. Rc8 Rc2 83. Kd3 Rf2 84. Ke3 Rc2 85. Kd3 Rc1 86. Ke4 Rc4+ 87. Ke3 Rc3+ 88. Ke4 Rc1 89. Kd5 Kf6 90. Rf8+ Kg7 91. Rc8 Rc3 92. Ke4 Kh6 93. Rh8+ Kg6 94. Rc8 Kf7 95. Rb8 Rc4+ 96. Kf5 Rf4+ 97. Kxg5 Rxf3 98. Kg4 Rd3 99. Kf5 Ke7 100. Rc8 Rc3 101. Ke4 Kd7 102. Rg8 Kc6 103. Rf8 Rb3 104. Rc8+ Kb5 105. Rb8+ Kc4 106. Rc8 Rh3 107. Rg8 Kc3 108. Rg7 c4 109. Rc7 Rh4+ 110. Kf5 Kd3 111. Kg5 Rd4 112. Rg7 c3 113. Kh6 c2 114. Rg1 Kc3 115. Rc1 Rd1 116. Rxc2+ Kxc2 117. Kg6 Rf1 118. Kg5 Kd3 119. Kg6 Ke4 120. Kg5 Rf5+ 121. Kg4 Rf4+ 122. Kg5 Ke5 123. Kg6 Rf1 124. Kg5 Rg1+ 125. Kh4 Kf5 126. Kh3 Kf4 *
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Fruit_2.1"]
+[Black "Rista_HCE"]
+[Result "1-0"]
+
+1. e4 c6 2. Nf3 d5 3. e5 Nh6 4. d4 g6 5. Nc3 Bg7 6. Bf4 O-O 7. Qd2 Nf5 8. g4 Nxd4 9. Nxd4 c5 10. Nb3 d4 11. Ne4 Nc6 12. Nbxc5 Nxe5 13. Be2 b6 14. Bxe5 Bxe5 15. Nd3 Bg7 16. Bf3 Bb7 17. O-O Qd7 18. Nec5 bxc5 19. Nxc5 Qc7 20. Nxb7 Rab8 21. Na5 d3 22. Nc6 Rb6 23. Rae1 Rxc6 24. Bxc6 Qxc6 25. Qxd3 e6 26. b3 Qc5 27. Re4 h5 28. h3 hxg4 29. hxg4 Bf6 30. Qc4 Qd6 31. Kg2 Rd8 32. Rh1 Kg7 33. Re2 a6 34. Qe4 Bd4 35. Rh3 Kg8 36. Rd3 Qc5 37. Red2 Qg5 38. Rxd4 Qxd2 39. Rxd2 Rxd2 40. Kf3 Kg7 41. Qc6 Kh7 42. Ke3 Rd1 43. Qxa6 Kg7 44. Qa5 Kg8 45. c4 Kf8 46. c5 Rd5 47. Qb4 Ke8 48. c6 f5 49. c7 Re5+ 50. Kf3 Kf7 51. c8=Q Re3+ 52. Kxe3 g5 53. Qbf8+ Kg6 54. Qxe6+ Kh7 55. Qexf5# 1-0
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Rista_HCE"]
+[Black "Fruit_2.1"]
+[Result "0-1"]
+
+1. d4 f5 2. g3 Nc6 3. Bg2 e6 4. Nf3 Nf6 5. O-O d5 6. Nc3 Be7 7. Bf4 Nh5 8. Bd2 O-O 9. Rc1 Bd7 10. Kh1 Nf6 11. Bf4 Ne4 12. Nxe4 fxe4 13. Ne5 Nxe5 14. Bxe5 Bg5 15. e3 Bb5 16. c4 Bxc4 17. Rxc4 dxc4 18. Bxe4 Bf6 19. Qg4 Qe7 20. Bxf6 Rxf6 21. a3 c3 22. bxc3 Qxa3 23. Bxb7 Raf8 24. Qe2 Qxc3 25. Be4 a5 26. g4 Rd8 27. g5 Rf7 28. Qg4 Re7 29. g6 h6 30. Qg1 a4 31. Rc1 Qb4 32. f3 a3 33. Qf2 Qb2 34. Rc2 Qb1+ 35. Kg2 Rb8 36. Re2 Qa1 37. Qh4 Rd7 38. Rc2 Rb2 39. Bd3 Qa2 40. Qe4 Qd5 41. Rxb2 axb2 42. Qg4 c5 43. Bb1 cxd4 44. exd4 Qg5 45. Qxg5 hxg5 46. Kf2 Rxd4 47. Ke2 Rc4 48. Bd3 Rc1 49. Kf2 b1=Q 50. Bxb1 Rxb1 51. Kg3 Kf8 52. h3 Ke7 53. h4 gxh4+ 54. Kxh4 Rg1 55. Kh3 Kf6 56. Kh2 Rxg6 57. Kh3 Kf5 58. Kh2 Kf4 59. Kh1 Kxf3 60. Kh2 Rh6+ 61. Kg1 e5 62. Kf1 Rh1# 0-1
+
+[Event "?"]
+[Site "?"]
+[Date "2026.09.14"]
+[Round "?"]
+[White "Fruit_2.1"]
+[Black "Rista_HCE"]
+[Result "1-0"]
+
+1. e4 d6 2. Nc3 Nf6 3. Nf3 Bg4 4. d4 e6 5. h3 Bh5 6. Bb5+ c6 7. Bd3 Be7 8. O-O O-O 9. Bf4 Nbd7 10. Be3 e5 11. Be2 Bg6 12. Qd3 Nd5 13. dxe5 Nxe3 14. Qxe3 dxe5 15. Rfd1 Qc7 16. a4 Rad8 17. a5 a6 18. Bc4 h6 19. Qa7 Bb4 20. Nh4 Bh7 21. Bxa6 Nc5 22. Bd3 Qe7 23. Nf5 Bxf5 24. exf5 Nxd3 25. a6 Nc5 26. axb7 Qxb7 27. Qxb7 Nxb7 28. Ne4 Rxd1+ 29. Rxd1 Nc5 30. Ng3 Na4 31. Rd3 Rb8 32. b3 Nc5 33. Re3 Nd7 34. Re4 Kh7 35. Kf1 c5 36. f4 exf4 37. Nh5 c4 38. Rxc4 f3 39. gxf3 Bc5 40. Nf4 Rb5 41. Nd3 Bb6 42. Rc6 Ba5 43. Ke2 f6 44. Rd6 Ne5 45. Nf4 Bb4 46. Ra6 Nf7 47. Nd3 Bc3 48. Rc6 Bd4 49. Rc7 Nd6 50. c3 Bb6 51. Rd7 Nxf5 52. b4 Bg1 53. c4 Rb8 54. f4 Nd4+ 55. Kd2 Ra8 56. b5 Ra2+ 57. Kc3 Ra3+ 58. Kd2 h5 59. Rd5 g6 60. b6 Nb3+ 61. Kc2 Na5 62. Rd7+ Kh6 63. b7 Nxb7 64. Rxb7 Bd4 65. c5 Rc3+ 66. Kd2 Rc4 67. Rc7 Bg1 68. Rc6 h4 69. Rxf6 Kg7 70. Rc6 Bd4 71. Ne5 Rxc5 72. Rxg6+ Kh7 73. Re6 Ra5 74. Ke2 Ra4 75. Nc6 Kg7 76. Nxd4 Rxd4 77. Kf3 Kf7 78. Rh6 Rd2 79. Rxh4 Kf6 80. Rh6+ Kf5 81. Rh5+ Kf6 82. h4 Rh2 83. Kg3 Rh1 84. Rg5 Rf1 85. Kg4 Rc1 86. Rf5+ Ke6 87. Rb5 Rg1+ 88. Kf3 Ra1 89. h5 Rh1 90. Kg2 Rh4 91. Kg3 Rh1 92. Ra5 Kf6 93. Kf2 Kg7 94. Kg2 Rh4 95. Kg3 Rh1 96. Kg4 Rg1+ 97. Kf5 Kh6 98. Ra8 Rd1 99. Re8 Rd2 100. Rh8+ Kg7 101. Rb8 Kh6 102. Rc8 Re2 103. Rh8+ Kg7 104. Rd8 Kh6 105. Rg8 Rd2 106. Re8 Rc2 107. Rh8+ Kg7 108. Rb8 Kh6 109. Rb1 Rh2 110. Rb6+ Kxh5 111. Rb8 Kh4 112. Rh8+ Kg3 113. Rxh2 Kxh2 114. Ke4 Kg1 115. f5 Kh1 116. f6 Kg2 117. f7 Kf2 118. f8=Q+ Kg3 119. Qf3+ Kh2 120. Qg4 Kh1 121. Kf3 Kh2 122. Qg2# 1-0
+
