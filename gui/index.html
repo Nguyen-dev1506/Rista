@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rista 3.7 vs Fruit 2.1 - Trực Tiếp Đấu Trí</title>
+    <style>
+        :root {
+            --light-sq: #f0d9b5;
+            --dark-sq: #b58863;
+            --highlight: rgba(255, 255, 0, 0.4);
+            --bg-color: #1b1b1b;
+            --panel-bg: #262421;
+            --text-color: #e5e5e5;
+            --accent: #629924;
+            --accent-hover: #72b02a;
+            --clock-bg: #1e1d1b;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            display: flex;
+            gap: 24px;
+            max-width: 1160px;
+            width: 100%;
+            background: var(--panel-bg);
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        /* Board Area */
+        .board-container {
+            display: flex;
+            gap: 12px;
+        }
+
+        .eval-bar-wrapper {
+            width: 24px;
+            height: 560px;
+            background: #2b2b2b;
+            border-radius: 4px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            border: 1px solid #444;
+        }
+
+        .eval-bar-white {
+            background: #ffffff;
+            width: 100%;
+            height: 50%;
+            transition: height 0.3s ease;
+            margin-top: auto;
+        }
+
+        .eval-score-text {
+            position: absolute;
+            width: 100%;
+            text-align: center;
+            font-size: 11px;
+            font-weight: bold;
+            color: #888;
+            top: 6px;
+        }
+
+        .board-wrapper {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .player-tag {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 14px;
+            background: #312e2b;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .player-badge {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .badge-color {
+            width: 14px;
+            height: 14px;
+            border-radius: 3px;
+        }
+        .badge-white { background: #fff; border: 1px solid #777; }
+        .badge-black { background: #111; border: 1px solid #777; }
+
+        /* Chess Clock */
+        .chess-clock {
+            font-family: "Courier New", Courier, monospace;
+            font-size: 20px;
+            font-weight: bold;
+            padding: 4px 12px;
+            background: var(--clock-bg);
+            border-radius: 6px;
+            border: 1px solid #444;
+            color: #fff;
+            letter-spacing: 1px;
+            min-width: 85px;
+            text-align: center;
+            transition: all 0.2s ease;
+        }
+
+        .chess-clock.active {
+            background: #000;
+            border-color: var(--accent);
+            color: #a3e635;
+        }
+
+        .chess-clock.danger {
+            color: #ff4757;
+            border-color: #ff4757;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            50% { opacity: 0.5; }
+        }
+
+        .active-turn {
+            border: 2px solid var(--accent);
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(98, 153, 36, 0.4); }
+            70% { box-shadow: 0 0 0 8px rgba(98, 153, 36, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(98, 153, 36, 0); }
+        }
+
+        .chessboard {
+            width: 560px;
+            height: 560px;
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            border-radius: 6px;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+            user-select: none;
+        }
+
+        .square {
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .square.light { background-color: var(--light-sq); }
+        .square.dark { background-color: var(--dark-sq); }
+
+        .square.highlight {
+            background-color: #cdd26a !important;
+        }
+
+        .piece {
+            width: 90%;
+            height: 90%;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+            pointer-events: none;
+        }
+
+        .move-badge {
+            position: absolute;
+            top: -3px;
+            right: -3px;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            border: 2px solid #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: 900;
+            line-height: 1;
+            color: #fff;
+            box-shadow: 0 3px 8px rgba(0,0,0,0.65);
+            z-index: 20;
+            pointer-events: none;
+            animation: badgePop 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        @keyframes badgePop {
+            0% { transform: scale(0.2); opacity: 0; }
+            70% { transform: scale(1.15); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        .move-badge.brilliant { background: #26c2a3; }
+        .move-badge.book { background: #d5a47e; }
+        .move-badge.best { background: #1baca6; }
+        .move-badge.excellent { background: #81b64c; }
+        .move-badge.good { background: #5c8bb0; }
+        .move-badge.inaccuracy { background: #e5b33b; color: #222; }
+        .move-badge.mistake { background: #e6912c; }
+        .move-badge.blunder { background: #fa412d; }
+
+        .mini-badge {
+            font-size: 10px;
+            padding: 1px 5px;
+            border-radius: 3px;
+            font-weight: bold;
+            margin-left: 4px;
+            display: inline-block;
+        }
+        .mini-badge.brilliant { background: #26c2a3; color: #fff; }
+        .mini-badge.book { background: #d5a47e; color: #fff; }
+        .mini-badge.best { background: #1baca6; color: #fff; }
+        .mini-badge.excellent { background: #81b64c; color: #fff; }
+        .mini-badge.good { background: #5c8bb0; color: #fff; }
+        .mini-badge.inaccuracy { background: #e5b33b; color: #222; }
+        .mini-badge.mistake { background: #e6912c; color: #fff; }
+        .mini-badge.blunder { background: #fa412d; color: #fff; }
+
+        /* Sidebar / Controls */
+        .sidebar {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .control-card {
+            background: #312e2b;
+            padding: 16px;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .card-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: #aaa;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 10px;
+        }
+
+        button {
+            flex: 1;
+            padding: 10px 14px;
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        button:hover {
+            background: var(--accent-hover);
+        }
+
+        button.btn-danger {
+            background: #b33939;
+        }
+        button.btn-danger:hover {
+            background: #cd4444;
+        }
+
+        button.btn-secondary {
+            background: #4a453f;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 6px;
+        }
+        button.btn-secondary:hover {
+            background: #5d564f;
+        }
+
+        .form-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 14px;
+        }
+
+        select {
+            background: #21201d;
+            color: #fff;
+            border: 1px solid #444;
+            padding: 6px 10px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        /* Move List / PGN */
+        .moves-card {
+            flex: 1;
+            background: #312e2b;
+            padding: 16px;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            gap: 10px;
+        }
+
+        .moves-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .moves-list {
+            flex: 1;
+            overflow-y: auto;
+            max-height: 240px;
+            display: grid;
+            grid-template-columns: 40px 1fr 1fr;
+            gap: 4px 8px;
+            font-size: 13px;
+            padding-right: 6px;
+        }
+
+        .move-idx { color: #777; font-weight: 600; }
+        .move-val {
+            padding: 3px 6px;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        .move-val.latest {
+            background: #4a453f;
+            font-weight: bold;
+            color: #ffeb3b;
+        }
+
+        .status-badge {
+            padding: 8px 12px;
+            background: #21201d;
+            border-radius: 6px;
+            font-size: 13px;
+            text-align: center;
+            font-weight: bold;
+            color: #ff9800;
+        }
+
+        /* Toast Notification */
+        .toast {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            background: #2ed573;
+            color: #000;
+            padding: 12px 20px;
+            border-radius: 8px;
+            font-weight: bold;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            opacity: 0;
+            transform: translateY(20px);
+            transition: all 0.3s ease;
+            pointer-events: none;
+            z-index: 1000;
+        }
+        .toast.show {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Chessboard and Evaluation -->
+        <div class="board-container">
+            <!-- Eval Bar -->
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 4px;">
+                <div style="font-size: 10px; color: #888; text-transform: uppercase; font-weight: bold; writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 1px;">Stockfish 16.1</div>
+                <div class="eval-bar-wrapper" title="Điểm số đánh giá thời gian thực độc lập bởi Stockfish 16.1 (không can thiệp vào 2 engine)">
+                    <div class="eval-score-text" id="evalScoreText">0.0</div>
+                    <div class="eval-bar-white" id="evalBarWhite"></div>
+                </div>
+            </div>
+
+            <div class="board-wrapper">
+                <!-- Top Player (Black) -->
+                <div class="player-tag" id="blackPlayerTag">
+                    <div class="player-badge">
+                        <div class="badge-color badge-black"></div>
+                        <span id="blackName">Fruit 2.1</span>
+                    </div>
+                    <div class="chess-clock" id="blackClock">03:00</div>
+                </div>
+
+                <!-- 8x8 Board -->
+                <div class="chessboard" id="chessboard"></div>
+
+                <!-- Bottom Player (White) -->
+                <div class="player-tag active-turn" id="whitePlayerTag">
+                    <div class="player-badge">
+                        <div class="badge-color badge-white"></div>
+                        <span id="whiteName">Rista 3.7</span>
+                    </div>
+                    <div class="chess-clock active" id="whiteClock">03:00</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar / Match Control -->
+        <div class="sidebar">
+            <div class="control-card">
+                <div class="card-title">Cấu hình thời gian & phe cờ</div>
+                <div class="form-row">
+                    <label>Quân Trắng:</label>
+                    <select id="selectWhite">
+                        <option value="rista_unified" selected>Rista 3.7 Unified (Hợp nhất mới nhất)</option>
+                        <option value="rista_32">Rista 3.2 (Trophy HCE - Bản thắng Fruit)</option>
+                        <option value="fruit">Fruit 2.1 (Huyền thoại 2005)</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>Quân Đen:</label>
+                    <select id="selectBlack">
+                        <option value="fruit" selected>Fruit 2.1 (Huyền thoại 2005)</option>
+                        <option value="rista_unified">Rista 3.7 Unified (Hợp nhất mới nhất)</option>
+                        <option value="rista_32">Rista 3.2 (Trophy HCE - Bản thắng Fruit)</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>Số luồng tính toán (Threads):</label>
+                    <select id="selectThreads">
+                        <option value="1">1 Luồng (Đơn nhân thuần)</option>
+                        <option value="2">2 Luồng</option>
+                        <option value="4">4 Luồng</option>
+                        <option value="6" selected>6 Luồng (Mặc định)</option>
+                        <option value="8">8 Luồng</option>
+                        <option value="12">12 Luồng (Tối đa CPU i5)</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>Thời gian mỗi bên:</label>
+                    <select id="selectTime">
+                        <option value="1">1 Phút (Bullet)</option>
+                        <option value="3" selected>3 Phút (Blitz - Mặc định)</option>
+                        <option value="5">5 Phút (Blitz)</option>
+                        <option value="10">10 Phút (Rapid)</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>Cộng giây mỗi nước (Inc):</label>
+                    <select id="selectInc">
+                        <option value="0" selected>+0 giây</option>
+                        <option value="1">+1 giây</option>
+                        <option value="2">+2 giây</option>
+                    </select>
+                </div>
+                <div class="btn-group">
+                    <button id="btnStart">Đấu 1 Ván</button>
+                    <button id="btnStartTournament" style="background: #2563eb;">🏆 Đấu Giải 10 Ván (1+1)</button>
+                    <button id="btnStop" class="btn-danger" style="flex: 0.6;">Dừng</button>
+                </div>
+            </div>
+
+            <!-- Tournament Banner -->
+            <div id="tournamentBanner" style="display:none; padding: 12px 14px; background: #1a2717; border: 1px solid #4ade80; border-radius: 8px; font-size: 13px;">
+                <div style="font-weight: bold; color: #4ade80; margin-bottom: 4px;" id="tourneyTitle">🏆 GIẢI ĐẤU ĐO ELO (10 VÁN)</div>
+                <div id="tourneyScores" style="font-size: 15px; font-weight: 700; color: #fff;">Rista: 0.0 — 0.0 Fruit</div>
+                <div id="tourneyDetail" style="font-size: 12px; color: #aaa; margin-top: 3px;">Thắng: 0 | Hòa: 0 | Thua: 0</div>
+                <div id="tourneySummary" style="font-size: 13px; color: #fde047; font-weight: bold; margin-top: 6px; display: none;"></div>
+            </div>
+
+            <div class="status-badge" id="gameStatus">Trạng thái: Sẵn sàng (3 phút)</div>
+            <div id="lastMoveCallout" style="display:none; padding: 10px 14px; background: #21201d; border-radius: 6px; font-size: 13px; font-weight: 600; border-left: 4px solid #1baca6;"></div>
+
+            <!-- Moves List & PGN copy -->
+            <div class="moves-card">
+                <div class="moves-header">
+                    <div class="card-title">Biên bản nước đi</div>
+                    <button id="btnCopyPgn" class="btn-secondary" style="flex: none; padding: 6px 12px; font-size: 12px;">📋 Copy PGN</button>
+                </div>
+                <div class="moves-list" id="movesList"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast message -->
+    <div class="toast" id="toast">Đã copy PGN vào clipboard!</div>
+
+    <script>
+        const PIECE_URLS = {
+            'P': 'https://lichess1.org/assets/piece/cburnett/wP.svg',
+            'N': 'https://lichess1.org/assets/piece/cburnett/wN.svg',
+            'B': 'https://lichess1.org/assets/piece/cburnett/wB.svg',
+            'R': 'https://lichess1.org/assets/piece/cburnett/wR.svg',
+            'Q': 'https://lichess1.org/assets/piece/cburnett/wQ.svg',
+            'K': 'https://lichess1.org/assets/piece/cburnett/wK.svg',
+            'p': 'https://lichess1.org/assets/piece/cburnett/bP.svg',
+            'n': 'https://lichess1.org/assets/piece/cburnett/bN.svg',
+            'b': 'https://lichess1.org/assets/piece/cburnett/bB.svg',
+            'r': 'https://lichess1.org/assets/piece/cburnett/bR.svg',
+            'q': 'https://lichess1.org/assets/piece/cburnett/bQ.svg',
+            'k': 'https://lichess1.org/assets/piece/cburnett/bK.svg'
+        };
+
+        const boardEl = document.getElementById('chessboard');
+        const movesListEl = document.getElementById('movesList');
+        const evalBarWhite = document.getElementById('evalBarWhite');
+        const evalScoreText = document.getElementById('evalScoreText');
+        const gameStatus = document.getElementById('gameStatus');
+        const whitePlayerTag = document.getElementById('whitePlayerTag');
+        const blackPlayerTag = document.getElementById('blackPlayerTag');
+        const whiteClock = document.getElementById('whiteClock');
+        const blackClock = document.getElementById('blackClock');
+        const toast = document.getElementById('toast');
+
+        let lastFen = "";
+        let lastMove = "";
+        let currentPgn = "";
+
+        // Build 64 squares
+        for (let r = 7; r >= 0; r--) {
+            for (let c = 0; c < 8; c++) {
+                const sq = document.createElement('div');
+                sq.className = `square ${(r + c) % 2 === 0 ? 'dark' : 'light'}`;
+                const file = String.fromCharCode('a'.charCodeAt(0) + c);
+                const rank = (r + 1).toString();
+                sq.id = `sq-${file}${rank}`;
+                boardEl.appendChild(sq);
+            }
+        }
+
+        function formatTime(seconds) {
+            if (seconds <= 0) return "00:00";
+            const m = Math.floor(seconds / 60);
+            const s = Math.floor(seconds % 60);
+            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
+
+        function showToast(msg) {
+            toast.textContent = msg;
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 2200);
+        }
+
+        document.getElementById('btnStart').addEventListener('click', () => {
+            const white = document.getElementById('selectWhite').value;
+            const black = document.getElementById('selectBlack').value;
+            const time_min = parseFloat(document.getElementById('selectTime').value);
+            const inc_sec = parseFloat(document.getElementById('selectInc').value);
+            const threads = parseInt(document.getElementById('selectThreads').value);
+            fetch('/api/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ white, black, time_min, inc_sec, threads })
+            });
+        });
+
+        document.getElementById('btnStartTournament').addEventListener('click', () => {
+            const time_min = parseFloat(document.getElementById('selectTime').value);
+            const inc_sec = parseFloat(document.getElementById('selectInc').value);
+            const threads = parseInt(document.getElementById('selectThreads').value);
+            const actual_t = (time_min === 3.0 && inc_sec === 0.0) ? 1.0 : time_min;
+            const actual_inc = (time_min === 3.0 && inc_sec === 0.0) ? 1.0 : inc_sec;
+            fetch('/api/start_tournament', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ games: 10, time_min: actual_t, inc_sec: actual_inc, threads: threads })
+            });
+        });
+
+        document.getElementById('btnStop').addEventListener('click', () => {
+            fetch('/api/stop', { method: 'POST' });
+        });
+
+        document.getElementById('btnCopyPgn').addEventListener('click', () => {
+            if (!currentPgn || currentPgn.trim() === "") {
+                showToast("Chưa có ván đấu để copy!");
+                return;
+            }
+            navigator.clipboard.writeText(currentPgn).then(() => {
+                showToast("Đã copy toàn bộ PGN vào clipboard!");
+            }).catch(err => {
+                showToast("Lỗi khi copy PGN");
+            });
+        });
+
+        function renderFen(fen, lastMoveUci, lastBadge) {
+            if (fen === lastFen && lastMoveUci === lastMove && JSON.stringify(lastBadge) === JSON.stringify(lastRenderedBadge)) return;
+            lastFen = fen;
+            lastMove = lastMoveUci;
+            lastRenderedBadge = lastBadge;
+
+            document.querySelectorAll('.square').forEach(sq => {
+                sq.innerHTML = '';
+                sq.classList.remove('highlight');
+            });
+
+            if (lastMoveUci && lastMoveUci.length >= 4) {
+                const from = lastMoveUci.substring(0, 2);
+                const to = lastMoveUci.substring(2, 4);
+                const fromEl = document.getElementById(`sq-${from}`);
+                const toEl = document.getElementById(`sq-${to}`);
+                if (fromEl) fromEl.classList.add('highlight');
+                if (toEl) toEl.classList.add('highlight');
+            }
+
+            const rows = fen.split(' ')[0].split('/');
+            for (let r = 0; r < 8; r++) {
+                let rank = 8 - r;
+                let fileIdx = 0;
+                for (let ch of rows[r]) {
+                    if (ch >= '1' && ch <= '8') {
+                        fileIdx += parseInt(ch);
+                    } else {
+                        const file = String.fromCharCode('a'.charCodeAt(0) + fileIdx);
+                        const sqEl = document.getElementById(`sq-${file}${rank}`);
+                        if (sqEl && PIECE_URLS[ch]) {
+                            const pEl = document.createElement('div');
+                            pEl.className = 'piece';
+                            pEl.style.backgroundImage = `url("${PIECE_URLS[ch]}")`;
+                            sqEl.appendChild(pEl);
+                        }
+                        fileIdx++;
+                    }
+                }
+            }
+
+            // Render move evaluation badge right on the moved piece's square
+            if (lastBadge && lastBadge.square && lastBadge.type && lastBadge.type !== 'normal') {
+                const badgeSqEl = document.getElementById(`sq-${lastBadge.square}`);
+                if (badgeSqEl) {
+                    const badgeEl = document.createElement('div');
+                    badgeEl.className = `move-badge ${lastBadge.type}`;
+                    badgeEl.textContent = lastBadge.symbol;
+                    badgeEl.title = `${lastBadge.label} (${lastBadge.loss > 0 ? '-' + lastBadge.loss + ' cp' : 'Tối ưu'})`;
+                    badgeSqEl.appendChild(badgeEl);
+                }
+            }
+        }
+
+        let lastRenderedBadge = null;
+
+        function updateEval(evalScore) {
+            const clamped = Math.max(-10, Math.min(10, evalScore));
+            const percent = 50 + (clamped / 10) * 45;
+            evalBarWhite.style.height = `${percent}%`;
+            evalScoreText.textContent = (evalScore > 0 ? '+' : '') + evalScore.toFixed(1);
+            if (percent > 50) {
+                evalScoreText.style.color = '#fff';
+            } else {
+                evalScoreText.style.color = '#bbb';
+            }
+        }
+
+        function renderMoves(moves, movesEval) {
+            movesListEl.innerHTML = '';
+            for (let i = 0; i < moves.length; i += 2) {
+                const moveNum = Math.floor(i / 2) + 1;
+                
+                const idxEl = document.createElement('div');
+                idxEl.className = 'move-idx';
+                idxEl.textContent = `${moveNum}.`;
+
+                const wEl = document.createElement('div');
+                wEl.className = `move-val ${i === moves.length - 1 ? 'latest' : ''}`;
+                wEl.textContent = moves[i];
+                if (movesEval && movesEval[i] && movesEval[i].type && movesEval[i].type !== 'normal') {
+                    const mb = document.createElement('span');
+                    mb.className = `mini-badge ${movesEval[i].type}`;
+                    mb.textContent = movesEval[i].symbol;
+                    mb.title = `${movesEval[i].label} (${movesEval[i].loss > 0 ? '-' + movesEval[i].loss : '0'})`;
+                    wEl.appendChild(mb);
+                }
+
+                movesListEl.appendChild(idxEl);
+                movesListEl.appendChild(wEl);
+
+                if (i + 1 < moves.length) {
+                    const bEl = document.createElement('div');
+                    bEl.className = `move-val ${i + 1 === moves.length - 1 ? 'latest' : ''}`;
+                    bEl.textContent = moves[i + 1];
+                    if (movesEval && movesEval[i + 1] && movesEval[i + 1].type && movesEval[i + 1].type !== 'normal') {
+                        const mb = document.createElement('span');
+                        mb.className = `mini-badge ${movesEval[i + 1].type}`;
+                        mb.textContent = movesEval[i + 1].symbol;
+                        mb.title = `${movesEval[i + 1].label} (${movesEval[i + 1].loss > 0 ? '-' + movesEval[i + 1].loss : '0'})`;
+                        bEl.appendChild(mb);
+                    }
+                    movesListEl.appendChild(bEl);
+                } else {
+                    const emptyEl = document.createElement('div');
+                    movesListEl.appendChild(emptyEl);
+                }
+            }
+            movesListEl.scrollTop = movesListEl.scrollHeight;
+        }
+
+        async function pollState() {
+            try {
+                const res = await fetch('/api/state');
+                if (res.ok) {
+                    const data = await res.json();
+                    currentPgn = data.pgn;
+                    renderFen(data.fen, data.last_move, data.last_badge);
+                    updateEval(data.eval);
+                    renderMoves(data.moves, data.moves_eval);
+
+                    document.getElementById('whiteName').textContent = data.white;
+                    document.getElementById('blackName').textContent = data.black;
+
+                    // Clocks
+                    whiteClock.textContent = formatTime(data.white_time);
+                    blackClock.textContent = formatTime(data.black_time);
+
+                    if (data.white_time < 20) whiteClock.classList.add('danger');
+                    else whiteClock.classList.remove('danger');
+
+                    if (data.black_time < 20) blackClock.classList.add('danger');
+                    else blackClock.classList.remove('danger');
+
+                    if (data.turn === 'white') {
+                        whitePlayerTag.classList.add('active-turn');
+                        blackPlayerTag.classList.remove('active-turn');
+                        whiteClock.classList.add('active');
+                        blackClock.classList.remove('active');
+                    } else {
+                        blackPlayerTag.classList.add('active-turn');
+                        whitePlayerTag.classList.remove('active-turn');
+                        blackClock.classList.add('active');
+                        whiteClock.classList.remove('active');
+                    }
+
+                    const calloutEl = document.getElementById('lastMoveCallout');
+                    if (data.last_badge && data.last_badge.type && data.last_badge.type !== 'normal') {
+                        calloutEl.style.display = 'block';
+                        calloutEl.className = `callout-${data.last_badge.type}`;
+                        calloutEl.innerHTML = `<span style="font-size: 16px; margin-right: 6px;">${data.last_badge.symbol}</span> <strong>${data.last_badge.label}</strong> tại ô <span style="color:#a3e635; font-family:monospace; font-weight:bold;">${data.last_badge.square}</span> ${data.last_badge.loss > 0 ? '(Mất ' + data.last_badge.loss + ' cp)' : '(Nước đi tối ưu)'}`;
+                    } else {
+                        calloutEl.style.display = 'none';
+                    }
+
+                    const tourney = data.tournament;
+                    const tBanner = document.getElementById('tournamentBanner');
+                    if (tourney && (tourney.active || tourney.summary || tourney.game > 0)) {
+                        tBanner.style.display = 'block';
+                        if (tourney.active) {
+                            document.getElementById('tourneyTitle').textContent = `🏆 GIẢI ĐẤU ĐO ELO (1+1 BLITZ) — VÁN ${tourney.game}/${tourney.total}`;
+                        } else {
+                            document.getElementById('tourneyTitle').textContent = `🏆 KẾT QUẢ GIẢI ĐẤU ĐO ELO (${tourney.total} VÁN)`;
+                        }
+                        document.getElementById('tourneyScores').textContent = `Rista: ${tourney.rista_pts} — ${tourney.fruit_pts} Fruit`;
+                        document.getElementById('tourneyDetail').textContent = `Thành tích: ${tourney.wins} Thắng | ${tourney.draws} Hòa | ${tourney.losses} Thua`;
+                        const sEl = document.getElementById('tourneySummary');
+                        if (tourney.summary) {
+                            sEl.style.display = 'block';
+                            sEl.textContent = `⭐ ${tourney.summary}`;
+                        } else {
+                            sEl.style.display = 'none';
+                        }
+                    } else {
+                        tBanner.style.display = 'none';
+                    }
+
+                    if (data.is_running) {
+                        gameStatus.textContent = `Trận đấu đang diễn ra... (${data.turn === 'white' ? 'Trắng' : 'Đen'} đang tính)`;
+                        gameStatus.style.color = '#629924';
+                    } else if (data.game_over) {
+                        gameStatus.textContent = `Kết thúc: ${data.result}`;
+                        gameStatus.style.color = '#ff9800';
+                        whiteClock.classList.remove('active');
+                        blackClock.classList.remove('active');
+                    } else {
+                        gameStatus.textContent = `Trạng thái: Sẵn sàng (${formatTime(data.white_time)})`;
+                        gameStatus.style.color = '#aaa';
+                    }
+                }
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        setInterval(pollState, 150);
+        pollState();
+    </script>
+</body>
+</html>

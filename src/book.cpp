@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <algorithm>
 
 namespace Book {
     struct Entry {
@@ -179,27 +180,40 @@ namespace Book {
         
         if (possible_moves.empty()) return 0;
         
-        if (total_weight == 0) {
+        // Tournament quality filter: only select among moves with significant weight (>= 33% of best move)
+        int max_w = *std::max_element(weights.begin(), weights.end());
+        std::vector<uint16_t> top_moves;
+        std::vector<int> top_weights;
+        int top_total = 0;
+        for (size_t i = 0; i < possible_moves.size(); i++) {
+            if (max_w == 0 || weights[i] >= max_w / 3) {
+                top_moves.push_back(possible_moves[i]);
+                top_weights.push_back(weights[i]);
+                top_total += weights[i];
+            }
+        }
+
+        if (top_total == 0) {
             std::random_device rd;
             std::mt19937 gen(rd());
-            std::uniform_int_distribution<> dis(0, possible_moves.size() - 1);
-            return possible_moves[dis(gen)];
+            std::uniform_int_distribution<> dis(0, top_moves.size() - 1);
+            return top_moves[dis(gen)];
         }
         
         std::random_device rd;
         std::mt19937 gen(rd());
-        std::uniform_int_distribution<> dis(0, total_weight - 1);
+        std::uniform_int_distribution<> dis(0, top_total - 1);
         int r_val = dis(gen);
         
         int current_weight = 0;
-        for (size_t i = 0; i < possible_moves.size(); i++) {
-            current_weight += weights[i];
+        for (size_t i = 0; i < top_moves.size(); i++) {
+            current_weight += top_weights[i];
             if (r_val < current_weight) {
-                return possible_moves[i];
+                return top_moves[i];
             }
         }
         
-        return possible_moves.back();
+        return top_moves.back();
     }
 
     bool is_loaded() {

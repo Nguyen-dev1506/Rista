@@ -497,7 +497,7 @@ namespace Search {
             int margin = 100 * depth;
             if (improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 50;
             if (eval - margin >= beta) {
-                return eval - margin;
+                return eval;
             }
         }
 

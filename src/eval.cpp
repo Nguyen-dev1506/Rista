@@ -438,6 +438,13 @@ namespace Eval {
 
                     // King Safety (Pawn Shield)
                     if (pt == KING) {
+                        // Penalize losing castling rights before castling in middlegame
+                        bool has_castled = (color == WHITE) ? (sq == G1 || sq == C1 || sq == B1) : (sq == G8 || sq == C8 || sq == B8);
+                        uint8_t c_mask = (color == WHITE) ? (WK | WQ) : (BK | BQ);
+                        if (!has_castled && (board.castle_rights & c_mask) == 0) {
+                            mg[color] -= 45; // Lost castling rights penalty
+                        }
+
                         // Only care about king safety in middlegame
                         int r = (color == WHITE) ? (sq / 8) : 7 - (sq / 8);
                         if (r <= 2) { // King is on rank 1, 2, 3
