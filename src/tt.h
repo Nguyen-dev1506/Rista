@@ -2,7 +2,9 @@
 #define TT_H
 
 #include "types.h"
-#include <vector>
+#include <atomic>
+#include <cstddef>
+#include <memory>
 
 enum TTFlag {
     TT_EXACT,
@@ -10,27 +12,20 @@ enum TTFlag {
     TT_BETA
 };
 
-struct alignas(16) TTEntry {
-    // NOTE: this does NOT store the raw Zobrist key. It stores
-    // key ^ pack_data(score, eval, best_move, depth, flag_age) (see tt.cpp),
-    // so that a torn write under concurrent Threads>1 access -- one thread's
-    // new `key` paired with another thread's stale score/eval/best_move/
-    // depth/flag_age, or vice versa -- is detected and rejected as a miss
-    // instead of being trusted as a hit for the wrong data. A non-corrupted
-    // entry always satisfies key == entry.key ^ pack_data(current fields),
-    // so this is fully transparent to single-threaded use; it only changes
-    // behavior in the presence of an actual data race.
-    U64 key;            // 8 bytes
-    int16_t score;      // 2 bytes
-    int16_t eval;       // 2 bytes: static eval snapshot (TT_NO_EVAL if none)
-    uint16_t best_move; // 2 bytes
-    int8_t depth;       // 1 byte
-    uint8_t flag_age;   // 1 byte (2 bits for flag, 6 bits for age)
+struct TTEntry {
+    // Tear-free 64-bit atomic words. key_xor_data stores (key ^ data) so that
+    // concurrent reads/writes across threads can detect any torn pair via
+    // (key_xor_data ^ data) == key.
+    std::atomic<U64> key_xor_data;
+    std::atomic<U64> data;
 };
-// Still exactly 16 bytes (8+2+2+2+1+1), no extra padding introduced --
-// 4 entries per 64-byte cache line, same as before this field was added.
+
+struct alignas(64) TTCluster {
+    TTEntry entries[4];
+}; // 64 bytes = 1 cache line, 4-way set-associative bucket
 
 constexpr int16_t TT_NO_EVAL = -32768; // sentinel: no cached static eval for this entry
+constexpr int TT_MATE_OR_TB_THRESHOLD = 27800; // normalizes both TB_WIN (28000) and MATE (30000)
 
 class TranspositionTable {
 public:
@@ -44,18 +39,22 @@ public:
     bool probe_for_singular(U64 key, int& tt_depth, int& tt_score, TTFlag& tt_flag, int ply);
     void store(U64 key, int depth, int score, TTFlag flag, uint16_t best_move, int eval);
     uint16_t probe_move(U64 key);
-    
+
     inline void prefetch(U64 key) const {
-        if (!table.empty()) {
-            __builtin_prefetch(&table[key & mask]);
+        if (num_clusters > 0) {
+            __builtin_prefetch(&clusters[cluster_index(key)]);
         }
     }
 
-    size_t size() const { return table.size(); }
+    size_t size() const { return num_clusters * 4; }
 
 private:
-    std::vector<TTEntry> table;
-    size_t mask = 0;
+    inline size_t cluster_index(U64 key) const {
+        return static_cast<size_t>((static_cast<unsigned __int128>(key) * static_cast<unsigned __int128>(num_clusters)) >> 64);
+    }
+
+    std::unique_ptr<TTCluster[]> clusters;
+    size_t num_clusters = 0;
     uint8_t current_age = 0;
 };
 

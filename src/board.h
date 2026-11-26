@@ -85,6 +85,7 @@ public:
 
     bool is_in_check(Color c) const;
     bool is_attacked(Square sq, Color attacker) const;
+    bool gives_check(Move m) const;
 };
 
 #endif

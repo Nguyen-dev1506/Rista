@@ -168,12 +168,13 @@ namespace Eval {
         if ((sq % 8) > 0) adj |= (file >> 1);
         if ((sq % 8) < 7) adj |= (file << 1);
         U64 mask = file | adj;
+        int r = sq / 8;
         if (c == WHITE) {
-            int r = sq / 8;
+            if (r >= 7) return 0ULL;
             U64 rank_mask = ~((1ULL << ((r + 1) * 8)) - 1);
             return mask & rank_mask;
         } else {
-            int r = sq / 8;
+            if (r <= 0) return 0ULL;
             U64 rank_mask = (1ULL << (r * 8)) - 1;
             return mask & rank_mask;
         }
@@ -194,12 +195,15 @@ namespace Eval {
             U64 bb = our_pawns;
             while (bb) {
                 int sq = pop_lsb(bb);
+                int r = (color == WHITE) ? (sq / 8) : (7 - sq / 8);
+                U64 sq_bb = 1ULL << sq;
                 U64 file_mask = FileA << (sq % 8);
                 U64 adj_files = 0;
                 if ((sq % 8) > 0) adj_files |= (file_mask >> 1);
                 if ((sq % 8) < 7) adj_files |= (file_mask << 1);
 
-                if ((our_pawns & adj_files) == 0) {
+                bool is_isolated = (our_pawns & adj_files) == 0;
+                if (is_isolated) {
                     e.mg[color] -= 15;
                     e.eg[color] -= 25;
                 }
@@ -208,13 +212,33 @@ namespace Eval {
                     e.eg[color] -= 15;
                 }
 
+                // Connected / Phalanx / Protected pawns
+                U64 rank_mask = Rank1 << ((sq / 8) * 8);
+                bool phalanx = (our_pawns & adj_files & rank_mask) != 0;
+                U64 pawn_supporters = (color == WHITE) ?
+                    (((sq_bb >> 9) & ~FileH) | ((sq_bb >> 7) & ~FileA)) :
+                    (((sq_bb << 7) & ~FileH) | ((sq_bb << 9) & ~FileA));
+                bool protected_pawn = (our_pawns & pawn_supporters) != 0;
+                if (phalanx) {
+                    e.mg[color] += 5 + r * 2;
+                    e.eg[color] += 6 + r * 2;
+                }
+                if (protected_pawn) {
+                    e.mg[color] += 6 + r * 2;
+                    e.eg[color] += 8 + r * 2;
+                }
+
                 U64 front = get_front_span(color, static_cast<Square>(sq));
-                if ((opp_pawns & front) == 0) {
+                bool has_front_ally = (our_pawns & file_mask & front) != 0;
+                if ((opp_pawns & front) == 0 && !has_front_ally) {
                     set_bit(e.passed[color], static_cast<Square>(sq));
-                } else {
+                } else if (!is_isolated && (opp_pawns & front) != 0) {
                     Square stop_sq = static_cast<Square>((color == WHITE) ? (sq + 8) : (sq - 8));
                     bool stop_attacked = (Bitboards::PawnAttacks[color][stop_sq] & opp_pawns) != 0;
-                    bool no_support = (our_pawns & adj_files & ~front) == 0;
+                    U64 behind_or_equal = (color == WHITE) ?
+                        ((sq / 8 >= 7) ? ~0ULL : ((1ULL << ((sq / 8 + 1) * 8)) - 1)) :
+                        ((sq / 8 <= 0) ? ~0ULL : ~((1ULL << ((sq / 8) * 8)) - 1));
+                    bool no_support = (our_pawns & adj_files & behind_or_equal) == 0;
                     if (stop_attacked && no_support) {
                         e.mg[color] -= 12;
                         e.eg[color] -= 20;
@@ -261,6 +285,22 @@ namespace Eval {
         if (num_pieces == 2 && popcount(board.pieces[W_PAWN]) == 0 && popcount(board.pieces[B_PAWN]) == 0) {
             if (popcount(board.pieces[W_KNIGHT]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) return 0;
             if (popcount(board.pieces[B_KNIGHT]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) return 0;
+            // Same-colored KBvKB or KBBvK with no pawns is insufficient mating material
+            if (popcount(board.pieces[W_BISHOP]) == 1 && popcount(board.pieces[B_BISHOP]) == 1) {
+                int wb = lsb(board.pieces[W_BISHOP]);
+                int bb = lsb(board.pieces[B_BISHOP]);
+                if (((wb / 8 + wb % 8) & 1) == ((bb / 8 + bb % 8) & 1)) return 0;
+            }
+            if (popcount(board.pieces[W_BISHOP]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) {
+                U64 bbs = board.pieces[W_BISHOP];
+                int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
+                if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
+            }
+            if (popcount(board.pieces[B_BISHOP]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) {
+                U64 bbs = board.pieces[B_BISHOP];
+                int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
+                if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
+            }
         }
 
         int w_king_sq = lsb(board.pieces[W_KING]);
@@ -330,23 +370,25 @@ namespace Eval {
                             // Bonus for our king being close, penalty for enemy king being close
                             bonus_eg += (8 - our_dist) * 2;
                             bonus_eg -= (8 - opp_dist) * 5;
+                            bonus_eg = std::max(0, bonus_eg);
 
                             // 2. Rule of the Square
                             int dist_to_prom = 7 - r;
-                            // If pawn is on start square, it can move 2
                             if (r == 1) dist_to_prom--;
                             
-                            // Adjust for whose turn it is
                             int eff_dist_to_prom = dist_to_prom;
                             if (board.side_to_move != color) eff_dist_to_prom++;
                             
                             U64 opp_major_minor = board.occ(opp) & ~opp_pawns & ~board.pieces[(opp == WHITE) ? W_KING : B_KING];
+                            U64 file_mask_p = FileA << (sq % 8);
+                            U64 path_mask = (color == WHITE) ? (file_mask_p & ~((1ULL << ((sq / 8 + 1) * 8)) - 1))
+                                                             : (file_mask_p & ((1ULL << ((sq / 8) * 8)) - 1));
+                            bool path_clear = (board.occ(color) & path_mask) == 0;
 
                             Square prom_sq = static_cast<Square>((color == WHITE) ? (sq % 8 + 56) : (sq % 8));
                             int opp_dist_to_prom = chebyshev(prom_sq, opp_king);
 
-                            if (opp_major_minor == 0 && opp_dist_to_prom > eff_dist_to_prom) {
-                                // Enemy king cannot catch the pawn, and has no pieces to stop it!
+                            if (opp_major_minor == 0 && path_clear && opp_dist_to_prom > eff_dist_to_prom) {
                                 bonus_eg += 250; // Massive bonus
                             }
 
@@ -368,13 +410,22 @@ namespace Eval {
                                 mob_eg[color] += 10;
                             }
                         } else {
-                            // Rook behind passed pawn bonus
+                            // Rook behind own passed pawn bonus
                             int p_sq = (color == WHITE) ? (63 - std::countl_zero(our_pawns & file_mask)) : std::countr_zero(our_pawns & file_mask);
                             U64 front = get_front_span(color, static_cast<Square>(p_sq));
-                            if ((opp_pawns & front) == 0) { // It's a passed pawn
+                            if ((opp_pawns & front) == 0) {
                                 if ((color == WHITE && sq < p_sq) || (color == BLACK && sq > p_sq)) {
-                                    mob_eg[color] += 30; // Rook behind passed pawn
+                                    mob_eg[color] += 30;
                                 }
+                            }
+                        }
+
+                        // Tarrasch rule: Rook behind enemy passed pawn
+                        U64 opp_passed_on_file = pawn_entry.passed[opp] & file_mask;
+                        if (opp_passed_on_file) {
+                            int ep_sq = lsb(opp_passed_on_file);
+                            if ((color == WHITE && sq > ep_sq) || (color == BLACK && sq < ep_sq)) {
+                                mob_eg[color] += 25;
                             }
                         }
 
@@ -429,84 +480,124 @@ namespace Eval {
                         }
                     }
 
-                    // King Safety (Pawn Shield)
+                    // King Safety (Pawn Shield, Pawn Storm, Open Files, Attackers)
                     if (pt == KING) {
-                        // Penalize losing castling rights before castling in middlegame
                         bool has_castled = (color == WHITE) ? (sq == G1 || sq == C1 || sq == B1) : (sq == G8 || sq == C8 || sq == B8);
                         uint8_t c_mask = (color == WHITE) ? (WK | WQ) : (BK | BQ);
-                        if (!has_castled && (board.castle_rights & c_mask) == 0) {
-                            mg[color] -= 45; // Lost castling rights penalty
+                        if (has_castled) {
+                            mg[color] += 15;
+                        } else if (board.castle_rights & c_mask) {
+                            mg[color] += 10;
+                        }
+                        // Trapped rook penalty
+                        if (color == WHITE) {
+                            if ((sq == F1 || sq == G1) && (board.pieces[W_ROOK] & (1ULL << H1))) mg[color] -= 25;
+                            if ((sq == C1 || sq == B1) && (board.pieces[W_ROOK] & (1ULL << A1))) mg[color] -= 25;
+                        } else {
+                            if ((sq == F8 || sq == G8) && (board.pieces[B_ROOK] & (1ULL << H8))) mg[color] -= 25;
+                            if ((sq == C8 || sq == B8) && (board.pieces[B_ROOK] & (1ULL << A8))) mg[color] -= 25;
                         }
 
-                        // Only care about king safety in middlegame
                         int r = (color == WHITE) ? (sq / 8) : 7 - (sq / 8);
-                        if (r <= 2) { // King is on rank 1, 2, 3
-                            U64 file_mask = FileA << (sq % 8);
-                            U64 adj_files = 0;
-                            if ((sq % 8) > 0) adj_files |= (file_mask >> 1);
-                            if ((sq % 8) < 7) adj_files |= (file_mask << 1);
-                            
-                            U64 rank_mask = (color == WHITE) ? 0x00000000FFFFFF00ULL : 0x00FFFFFF00000000ULL;
-                            
-                            int ks_penalty = 0;
-                            
-                            // Penalize missing pawns directly in front of the king
+                        int ks_penalty = 0;
+
+                        if (r >= 3) {
+                            ks_penalty += (r - 2) * 35; // Exposed king on 4th+ rank in middlegame
+                        }
+
+                        U64 file_mask = FileA << (sq % 8);
+                        U64 adj_files = 0;
+                        if ((sq % 8) > 0) adj_files |= (file_mask >> 1);
+                        if ((sq % 8) < 7) adj_files |= (file_mask << 1);
+                        U64 zone_files = file_mask | adj_files;
+
+                        // Shield ranks: 1 and 2 ranks directly ahead of the king
+                        int king_rank = sq / 8;
+                        U64 shield_ranks = 0;
+                        if (color == WHITE) {
+                            if (king_rank + 1 <= 7) shield_ranks |= (Rank1 << ((king_rank + 1) * 8));
+                            if (king_rank + 2 <= 7) shield_ranks |= (Rank1 << ((king_rank + 2) * 8));
+                        } else {
+                            if (king_rank - 1 >= 0) shield_ranks |= (Rank1 << ((king_rank - 1) * 8));
+                            if (king_rank - 2 >= 0) shield_ranks |= (Rank1 << ((king_rank - 2) * 8));
+                        }
+
+                        if (r <= 2) {
                             if ((our_pawns & file_mask) == 0) {
-                                ks_penalty += 80; // Very dangerous if king's own file is open
+                                ks_penalty += 55;
                             } else {
-                                // Pawn shield bonus/penalty if the pawn is there but maybe pushed
-                                int shield_count = std::min(3, popcount(our_pawns & ((file_mask | adj_files) & rank_mask)));
-                                const int shield_penalties[4] = { 40, 20, 5, 0 };
+                                int shield_count = std::min(3, popcount(our_pawns & zone_files & shield_ranks));
+                                const int shield_penalties[4] = { 35, 18, 5, 0 };
                                 ks_penalty += shield_penalties[shield_count];
                             }
-                            
-                            if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0) ks_penalty += 35;
-                            if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0) ks_penalty += 35;
-                            
-                            // Heavy penalty if enemy rook/queen is on these open files
-                            U64 enemy_heavy = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK] | board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
-                            if (enemy_heavy & file_mask) ks_penalty += 60;
-                            if ((sq % 8) > 0 && (enemy_heavy & (file_mask >> 1))) ks_penalty += 30;
-                            if ((sq % 8) < 7 && (enemy_heavy & (file_mask << 1))) ks_penalty += 30;
 
-                            // King Danger from enemy pieces attacking king ring
-                            U64 king_ring = Bitboards::KingAttacks[sq];
-                            int attack_units = 0;
-                            int num_attackers = 0;
-                            
-                            U64 opp_knights = board.pieces[(color == WHITE) ? B_KNIGHT : W_KNIGHT];
-                            while (opp_knights) {
-                                int n_sq = pop_lsb(opp_knights);
-                                if (Bitboards::KnightAttacks[n_sq] & king_ring) { attack_units += 2; num_attackers++; }
+                            if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0) ks_penalty += 25;
+                            if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0) ks_penalty += 25;
+
+                            // Enemy pawn storm toward our king zone
+                            U64 storm_pawns = opp_pawns & zone_files;
+                            while (storm_pawns) {
+                                int psq = pop_lsb(storm_pawns);
+                                int pr = (opp == WHITE) ? (psq / 8) : (7 - psq / 8);
+                                if (pr == 3) ks_penalty += 6;
+                                else if (pr == 4) ks_penalty += 14;
+                                else if (pr == 5) ks_penalty += 25;
                             }
-                            U64 opp_bishops = board.pieces[(color == WHITE) ? B_BISHOP : W_BISHOP];
-                            while (opp_bishops) {
-                                int b_sq = pop_lsb(opp_bishops);
-                                if (Magic::get_bishop_attacks(static_cast<Square>(b_sq), board.occ()) & king_ring) { attack_units += 2; num_attackers++; }
-                            }
-                            U64 opp_rooks = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK];
-                            while (opp_rooks) {
-                                int r_sq = pop_lsb(opp_rooks);
-                                if (Magic::get_rook_attacks(static_cast<Square>(r_sq), board.occ()) & king_ring) { attack_units += 3; num_attackers++; }
-                            }
-                            U64 opp_queens = board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
-                            while (opp_queens) {
-                                int q_sq = pop_lsb(opp_queens);
-                                if (Magic::get_queen_attacks(static_cast<Square>(q_sq), board.occ()) & king_ring) { attack_units += 5; num_attackers++; }
-                            }
-                            
-                            if (num_attackers >= 2 && attack_units > 0) {
-                                const int danger_table[15] = {0, 0, 10, 20, 35, 55, 80, 110, 145, 185, 230, 280, 335, 400, 470};
-                                ks_penalty += danger_table[std::min(14, attack_units)];
-                            } else if (num_attackers == 1) {
-                                ks_penalty += attack_units * 3; // Mild linear penalty for lone attacker
-                            }
-                            
-                            // Cap the penalty so engine does not sacrifice full pieces just for king safety
-                            ks_mg[color] -= std::min(ks_penalty, 280);
                         }
+
+                        // Enemy rook/queen on semi-open or open files near king
+                        U64 enemy_heavy = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK] | board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
+                        if ((our_pawns & file_mask) == 0 && (enemy_heavy & file_mask)) ks_penalty += 45;
+                        if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0 && (enemy_heavy & (file_mask >> 1))) ks_penalty += 25;
+                        if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0 && (enemy_heavy & (file_mask << 1))) ks_penalty += 25;
+
+                        // King Danger from enemy pieces attacking king ring
+                        U64 king_ring = Bitboards::KingAttacks[sq];
+                        int attack_units = 0;
+                        int num_attackers = 0;
+
+                        U64 opp_knights = board.pieces[(color == WHITE) ? B_KNIGHT : W_KNIGHT];
+                        while (opp_knights) {
+                            int n_sq = pop_lsb(opp_knights);
+                            if (Bitboards::KnightAttacks[n_sq] & king_ring) { attack_units += 2; num_attackers++; }
+                        }
+                        U64 opp_bishops = board.pieces[(color == WHITE) ? B_BISHOP : W_BISHOP];
+                        while (opp_bishops) {
+                            int b_sq = pop_lsb(opp_bishops);
+                            if (Magic::get_bishop_attacks(static_cast<Square>(b_sq), board.occ()) & king_ring) { attack_units += 2; num_attackers++; }
+                        }
+                        U64 opp_rooks = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK];
+                        while (opp_rooks) {
+                            int r_sq = pop_lsb(opp_rooks);
+                            if (Magic::get_rook_attacks(static_cast<Square>(r_sq), board.occ()) & king_ring) { attack_units += 3; num_attackers++; }
+                        }
+                        U64 opp_queens = board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
+                        bool has_opp_queen = (opp_queens != 0);
+                        while (opp_queens) {
+                            int q_sq = pop_lsb(opp_queens);
+                            if (Magic::get_queen_attacks(static_cast<Square>(q_sq), board.occ()) & king_ring) { attack_units += 5; num_attackers++; }
+                        }
+
+                        if (num_attackers >= 1 && attack_units > 0) {
+                            const int danger_table[15] = {0, 4, 10, 18, 30, 46, 66, 90, 118, 150, 186, 226, 270, 315, 360};
+                            int danger = danger_table[std::min(14, attack_units)];
+                            if (num_attackers == 1) danger /= 2;
+                            if (!has_opp_queen) danger /= 2;
+                            ks_penalty += danger;
+                        }
+
+                        ks_mg[color] -= std::min(ks_penalty, 280);
                     }
                 }
+            }
+
+            // Pawn threats against enemy non-pawn pieces
+            U64 opp_minors_majors = board.occ(opp) & ~opp_pawns & ~board.pieces[(opp == WHITE) ? W_KING : B_KING];
+            U64 pawn_threats = enemy_pawn_attacks[color] & opp_minors_majors;
+            if (pawn_threats) {
+                int cnt = popcount(pawn_threats);
+                mob_mg[color] += cnt * 18;
+                mob_eg[color] += cnt * 14;
             }
 
             // Connected rooks: same rank/file with no blockers between them
@@ -526,49 +617,79 @@ namespace Eval {
         mg[BLACK] += pawn_mg[BLACK] + mob_mg[BLACK] + ks_mg[BLACK];
         eg[BLACK] += pawn_eg[BLACK] + mob_eg[BLACK] + ks_eg[BLACK];
 
-        if (gamePhase >= 20) {
-            if (board.piece_on(B1) == W_KNIGHT) { mg[WHITE] -= 15; }
-            if (board.piece_on(G1) == W_KNIGHT) { mg[WHITE] -= 15; }
-            if (board.piece_on(C1) == W_BISHOP) { mg[WHITE] -= 15; }
-            if (board.piece_on(F1) == W_BISHOP) { mg[WHITE] -= 15; }
+        // Smooth undevelopment penalty (tapered automatically via mgScore)
+        if (board.piece_on(B1) == W_KNIGHT) { mg[WHITE] -= 15; }
+        if (board.piece_on(G1) == W_KNIGHT) { mg[WHITE] -= 15; }
+        if (board.piece_on(C1) == W_BISHOP) { mg[WHITE] -= 15; }
+        if (board.piece_on(F1) == W_BISHOP) { mg[WHITE] -= 15; }
 
-            if (board.piece_on(B8) == B_KNIGHT) { mg[BLACK] -= 15; }
-            if (board.piece_on(G8) == B_KNIGHT) { mg[BLACK] -= 15; }
-            if (board.piece_on(C8) == B_BISHOP) { mg[BLACK] -= 15; }
-            if (board.piece_on(F8) == B_BISHOP) { mg[BLACK] -= 15; }
-        }
+        if (board.piece_on(B8) == B_KNIGHT) { mg[BLACK] -= 15; }
+        if (board.piece_on(G8) == B_KNIGHT) { mg[BLACK] -= 15; }
+        if (board.piece_on(C8) == B_BISHOP) { mg[BLACK] -= 15; }
+        if (board.piece_on(F8) == B_BISHOP) { mg[BLACK] -= 15; }
 
         int mgScore = mg[WHITE] - mg[BLACK];
         int egScore = eg[WHITE] - eg[BLACK];
         
-        // 3. Endgame King Mating Net (Push to edge)
+        // 3. Endgame King Mating Net (Push to edge, or corner for KBNvK)
         bool b_bare_king = (board.occ(BLACK) == board.pieces[B_KING]);
         bool w_bare_king = (board.occ(WHITE) == board.pieces[W_KING]);
-        if (egScore > 400 && (gamePhase <= 2 || b_bare_king)) { // White is winning
+        if (egScore > 400 && (gamePhase <= 2 || b_bare_king)) {
             int opp_king_r = b_king_sq / 8;
             int opp_king_f = b_king_sq % 8;
-            int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
-            egScore += (7 - edge_dist) * 10;
-            egScore += (7 - chebyshev(w_king_sq, b_king_sq)) * 5; // Bring our king closer
-        } else if (egScore < -400 && (gamePhase <= 2 || w_bare_king)) { // Black is winning
+            if (b_bare_king && popcount(board.pieces[W_BISHOP]) == 1 && popcount(board.pieces[W_KNIGHT]) == 1 &&
+                popcount(board.pieces[W_ROOK]) == 0 && popcount(board.pieces[W_QUEEN]) == 0 && popcount(board.pieces[W_PAWN]) == 0) {
+                int b_sq = lsb(board.pieces[W_BISHOP]);
+                bool b_dark = ((b_sq / 8 + b_sq % 8) & 1) == 0;
+                int c1_dist = chebyshev(b_king_sq, b_dark ? A1 : H1);
+                int c2_dist = chebyshev(b_king_sq, b_dark ? H8 : A8);
+                egScore += (7 - std::min(c1_dist, c2_dist)) * 20;
+            } else {
+                int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
+                egScore += (7 - edge_dist) * 10;
+            }
+            egScore += (7 - chebyshev(w_king_sq, b_king_sq)) * 5;
+        } else if (egScore < -400 && (gamePhase <= 2 || w_bare_king)) {
             int opp_king_r = w_king_sq / 8;
             int opp_king_f = w_king_sq % 8;
-            int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
-            egScore -= (7 - edge_dist) * 10;
+            if (w_bare_king && popcount(board.pieces[B_BISHOP]) == 1 && popcount(board.pieces[B_KNIGHT]) == 1 &&
+                popcount(board.pieces[B_ROOK]) == 0 && popcount(board.pieces[B_QUEEN]) == 0 && popcount(board.pieces[B_PAWN]) == 0) {
+                int b_sq = lsb(board.pieces[B_BISHOP]);
+                bool b_dark = ((b_sq / 8 + b_sq % 8) & 1) == 0;
+                int c1_dist = chebyshev(w_king_sq, b_dark ? A1 : H1);
+                int c2_dist = chebyshev(w_king_sq, b_dark ? H8 : A8);
+                egScore -= (7 - std::min(c1_dist, c2_dist)) * 20;
+            } else {
+                int edge_dist = std::min(opp_king_r, 7 - opp_king_r) + std::min(opp_king_f, 7 - opp_king_f);
+                egScore -= (7 - edge_dist) * 10;
+            }
             egScore -= (7 - chebyshev(b_king_sq, w_king_sq)) * 5;
         }
 
         // 4. Endgame Scaling (Drawish positions)
-        if (egScore > 0 && popcount(board.pieces[W_PAWN]) == 0) {
-            if (popcount(board.pieces[W_ROOK]) == 0 && popcount(board.pieces[W_QUEEN]) == 0) {
-                // White has only minor pieces and no pawns -> hard to win
+        if (egScore > 0 && popcount(board.pieces[W_PAWN]) == 0 &&
+            popcount(board.pieces[W_ROOK]) == 0 && popcount(board.pieces[W_QUEEN]) == 0) {
+            int wn = popcount(board.pieces[W_KNIGHT]);
+            int wb = popcount(board.pieces[W_BISHOP]);
+            if (wn + wb <= 1 || (wn == 2 && wb == 0)) {
                 egScore /= 4;
-                mgScore /= 4;
             }
-        } else if (egScore < 0 && popcount(board.pieces[B_PAWN]) == 0) {
-            if (popcount(board.pieces[B_ROOK]) == 0 && popcount(board.pieces[B_QUEEN]) == 0) {
+        } else if (egScore < 0 && popcount(board.pieces[B_PAWN]) == 0 &&
+                   popcount(board.pieces[B_ROOK]) == 0 && popcount(board.pieces[B_QUEEN]) == 0) {
+            int bn = popcount(board.pieces[B_KNIGHT]);
+            int bb_cnt = popcount(board.pieces[B_BISHOP]);
+            if (bn + bb_cnt <= 1 || (bn == 2 && bb_cnt == 0)) {
                 egScore /= 4;
-                mgScore /= 4;
+            }
+        }
+
+        if (popcount(board.pieces[W_PAWN]) == 0 && popcount(board.pieces[B_PAWN]) == 0 &&
+            popcount(board.pieces[W_ROOK]) == 0 && popcount(board.pieces[B_ROOK]) == 0 &&
+            popcount(board.pieces[W_QUEEN]) == 0 && popcount(board.pieces[B_QUEEN]) == 0) {
+            int wm = popcount(board.pieces[W_KNIGHT]) + popcount(board.pieces[W_BISHOP]);
+            int bm = popcount(board.pieces[B_KNIGHT]) + popcount(board.pieces[B_BISHOP]);
+            if (wm == 1 && bm == 1) {
+                egScore /= 8;
             }
         }
         

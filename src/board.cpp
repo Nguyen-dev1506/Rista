@@ -517,6 +517,69 @@ void Board::unmake_null_move() {
     side_to_move = (side_to_move == WHITE) ? BLACK : WHITE;
 }
 
+bool Board::gives_check(Move m) const {
+    Color us = side_to_move;
+    Color them = (us == WHITE) ? BLACK : WHITE;
+    U64 their_king_bb = pieces[(them == WHITE) ? W_KING : B_KING];
+    if (!their_king_bb) return false;
+    Square ksq = static_cast<Square>(std::countr_zero(their_king_bb));
+
+    Square from = m.from();
+    Square to = m.to();
+    uint16_t flags = m.flags();
+
+    Piece p = piece_on(from);
+    if (p == EMPTY_PIECE) return false;
+    PieceType pt = piece_type(p);
+    if (flags >= N_PROMO && flags <= Q_PROMO_CAP) {
+        pt = static_cast<PieceType>(KNIGHT + (flags & 3));
+    }
+
+    U64 from_bb = 1ULL << from;
+    U64 to_bb = 1ULL << to;
+    U64 occ_after = (colors[BOTH] ^ from_bb) | to_bb;
+    if (flags == EP_CAPTURE) {
+        Square cap_sq = (us == WHITE) ? static_cast<Square>(to - 8) : static_cast<Square>(to + 8);
+        occ_after &= ~(1ULL << cap_sq);
+    }
+
+    switch (pt) {
+        case PAWN:
+            if (Bitboards::PawnAttacks[them][ksq] & to_bb) return true;
+            break;
+        case KNIGHT:
+            if (Bitboards::KnightAttacks[ksq] & to_bb) return true;
+            break;
+        case BISHOP:
+            if (Magic::get_bishop_attacks(ksq, occ_after) & to_bb) return true;
+            break;
+        case ROOK:
+            if (Magic::get_rook_attacks(ksq, occ_after) & to_bb) return true;
+            break;
+        case QUEEN:
+            if ((Magic::get_bishop_attacks(ksq, occ_after) | Magic::get_rook_attacks(ksq, occ_after)) & to_bb) return true;
+            break;
+        default:
+            break;
+    }
+
+    U64 b_sliders = (pieces[(us == WHITE) ? W_BISHOP : B_BISHOP] | pieces[(us == WHITE) ? W_QUEEN : B_QUEEN]) & ~from_bb;
+    if (b_sliders && (Magic::get_bishop_attacks(ksq, occ_after) & b_sliders)) return true;
+
+    U64 r_sliders = (pieces[(us == WHITE) ? W_ROOK : B_ROOK] | pieces[(us == WHITE) ? W_QUEEN : B_QUEEN]) & ~from_bb;
+    if (r_sliders && (Magic::get_rook_attacks(ksq, occ_after) & r_sliders)) return true;
+
+    if (flags == KING_CASTLE) {
+        Square r_to = (us == WHITE) ? F1 : F8;
+        if (Magic::get_rook_attacks(ksq, occ_after) & (1ULL << r_to)) return true;
+    } else if (flags == QUEEN_CASTLE) {
+        Square r_to = (us == WHITE) ? D1 : D8;
+        if (Magic::get_rook_attacks(ksq, occ_after) & (1ULL << r_to)) return true;
+    }
+
+    return false;
+}
+
 void Board::print() const {
     std::cout << "\n";
     for (int r = 7; r >= 0; r--) {

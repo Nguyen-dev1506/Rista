@@ -275,7 +275,7 @@ namespace UCI {
                 }
                 int soft_time = time;
                 if (!has_movetime && time > 0) {
-                    soft_time = std::max(1, time * 6 / 10); // ~60% of the hard limit
+                    soft_time = std::max(1, time / 3); // 1:3 soft:hard ratio, allowing instability/score-drop extension
                 }
                 if (search_thread.joinable()) {
                     Search::time_over = true;
