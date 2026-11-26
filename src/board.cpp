@@ -77,98 +77,137 @@ void Board::update_hash_piece(Piece p, Square sq) {
 }
 
 bool Board::set_fen(const std::string& fen) {
-    const Board saved = *this;   // hoan nguyen neu FEN khong hop le
-    for (int i = 0; i < 12; i++) pieces[i] = 0;
-    colors[0] = colors[1] = colors[2] = 0;
-    mailbox.fill(EMPTY_PIECE);
-    en_passant = NO_SQ;
-    castle_rights = 0;
-    half_moves = 0;
-    full_moves = 1;
-    state_ply = 0;
-    mg_val[WHITE] = mg_val[BLACK] = 0;
-    eg_val[WHITE] = eg_val[BLACK] = 0;
-    game_phase = 0;
-
     std::istringstream iss(fen);
     std::string board_part, side, castling, ep, half, full;
-    iss >> board_part >> side >> castling >> ep >> half >> full;
+    if (!(iss >> board_part >> side >> castling >> ep)) {
+        return false;
+    }
+    iss >> half >> full;
+
+    if (side != "w" && side != "b") return false;
+    Color new_side = (side == "w") ? WHITE : BLACK;
+
+    std::array<U64, 12> new_pieces{};
+    U64 new_colors[3] = {0, 0, 0};
+    std::array<Piece, 64> new_mailbox;
+    new_mailbox.fill(EMPTY_PIECE);
+    int new_mg[2] = {0, 0};
+    int new_eg[2] = {0, 0};
+    int new_phase = 0;
 
     int r = 7, c = 0;
     for (char ch : board_part) {
-        if (ch == '/') { r--; c = 0; }
-        else if (isdigit(ch)) { c += ch - '0'; }
-        else {
-            if (r >= 0 && r <= 7 && c >= 0 && c <= 7) {
-                Square sq = static_cast<Square>(r * 8 + c);
-                Piece p = EMPTY_PIECE;
-                switch (ch) {
-                    case 'P': p = W_PAWN; break; case 'N': p = W_KNIGHT; break;
-                    case 'B': p = W_BISHOP; break; case 'R': p = W_ROOK; break;
-                    case 'Q': p = W_QUEEN; break; case 'K': p = W_KING; break;
-                    case 'p': p = B_PAWN; break; case 'n': p = B_KNIGHT; break;
-                    case 'b': p = B_BISHOP; break; case 'r': p = B_ROOK; break;
-                    case 'q': p = B_QUEEN; break; case 'k': p = B_KING; break;
-                }
-                if (p != EMPTY_PIECE) {
-                    set_bit(pieces[p], sq);
-                    set_bit(colors[piece_color(p)], sq);
-                    set_bit(colors[BOTH], sq);
-                    mailbox[sq] = p;
-                    add_piece_value(p, sq);
-                }
+        if (ch == '/') {
+            if (c != 8) return false;
+            r--; c = 0;
+        } else if (ch >= '1' && ch <= '8') {
+            c += ch - '0';
+        } else {
+            if (r < 0 || r > 7 || c < 0 || c > 7) return false;
+            Square sq = static_cast<Square>(r * 8 + c);
+            Piece p = EMPTY_PIECE;
+            switch (ch) {
+                case 'P': p = W_PAWN; break; case 'N': p = W_KNIGHT; break;
+                case 'B': p = W_BISHOP; break; case 'R': p = W_ROOK; break;
+                case 'Q': p = W_QUEEN; break; case 'K': p = W_KING; break;
+                case 'p': p = B_PAWN; break; case 'n': p = B_KNIGHT; break;
+                case 'b': p = B_BISHOP; break; case 'r': p = B_ROOK; break;
+                case 'q': p = B_QUEEN; break; case 'k': p = B_KING; break;
+                default: return false;
             }
+            set_bit(new_pieces[p], sq);
+            Color pc = piece_color(p);
+            PieceType pt = piece_type(p);
+            set_bit(new_colors[pc], sq);
+            set_bit(new_colors[BOTH], sq);
+            new_mailbox[sq] = p;
+            int map_sq = Eval::get_sq(pc, sq);
+            new_mg[pc] += Eval::PieceValueMG[pt] + Eval::mg_table[pt][map_sq];
+            new_eg[pc] += Eval::PieceValueEG[pt] + Eval::eg_table[pt][map_sq];
+            if (pt == KNIGHT || pt == BISHOP) new_phase += 1;
+            else if (pt == ROOK) new_phase += 2;
+            else if (pt == QUEEN) new_phase += 4;
             c++;
         }
     }
+    if (r != 0 || c != 8) return false;
 
-    side_to_move = (side == "w") ? WHITE : BLACK;
-
-    for (char ch : castling) {
-        if (ch == 'K') castle_rights |= WK;
-        if (ch == 'Q') castle_rights |= WQ;
-        if (ch == 'k') castle_rights |= BK;
-        if (ch == 'q') castle_rights |= BQ;
+    if (std::popcount(new_pieces[W_KING]) != 1 || std::popcount(new_pieces[B_KING]) != 1) {
+        return false;
     }
-
-    if (ep != "-" && ep.size() >= 2) {
-        int f = ep[0] - 'a';
-        int r_ep = ep[1] - '1';
-        // Bounds-check like the piece-placement loop above does: an
-        // out-of-range square here would later be used directly in
-        // "1ULL << en_passant" (shift-amount UB once out of 0-63) and in
-        // Zobrist/attack-table lookups, so malformed input (e.g. "z9") must
-        // fall back to the already-set NO_SQ default rather than compute a
-        // garbage square.
-        if (f >= 0 && f <= 7 && r_ep >= 0 && r_ep <= 7) {
-            en_passant = static_cast<Square>(r_ep * 8 + f);
-        }
-    }
-
-    if (!half.empty()) {
-        try {
-            half_moves = std::stoi(half);
-        } catch (const std::exception&) {
-            half_moves = 0;
-        }
-    }
-    if (!full.empty()) {
-        try {
-            full_moves = std::stoi(full);
-        } catch (const std::exception&) {
-            full_moves = 1;
-        }
-    }
-    
-    // Xac thuc: phai dung MOT Vua moi ben. Moi phan con lai cua engine gia
-    // dinh dieu nay (is_in_check() lay lsb(pieces[KING]) khong kiem tra rong).
-    if (std::popcount(pieces[W_KING]) != 1 || std::popcount(pieces[B_KING]) != 1) {
-        *this = saved;
+    // No pawns on rank 1 or rank 8
+    if ((new_pieces[W_PAWN] | new_pieces[B_PAWN]) & 0xFF000000000000FFULL) {
         return false;
     }
 
+    int new_castle = 0;
+    for (char ch : castling) {
+        if (ch == 'K' && new_mailbox[E1] == W_KING && new_mailbox[H1] == W_ROOK) new_castle |= WK;
+        else if (ch == 'Q' && new_mailbox[E1] == W_KING && new_mailbox[A1] == W_ROOK) new_castle |= WQ;
+        else if (ch == 'k' && new_mailbox[E8] == B_KING && new_mailbox[H8] == B_ROOK) new_castle |= BK;
+        else if (ch == 'q' && new_mailbox[E8] == B_KING && new_mailbox[A8] == B_ROOK) new_castle |= BQ;
+    }
+
+    Square new_ep = NO_SQ;
+    if (ep != "-" && ep.size() == 2) {
+        int f = ep[0] - 'a';
+        int r_ep = ep[1] - '1';
+        int expected_rank = (new_side == WHITE) ? 5 : 2;
+        if (f >= 0 && f <= 7 && r_ep == expected_rank) {
+            Square ep_sq = static_cast<Square>(r_ep * 8 + f);
+            Square pawn_sq = static_cast<Square>((new_side == WHITE) ? (ep_sq - 8) : (ep_sq + 8));
+            Square start_sq = static_cast<Square>((new_side == WHITE) ? (ep_sq + 8) : (ep_sq - 8));
+            Piece expected_pawn = (new_side == WHITE) ? B_PAWN : W_PAWN;
+            if (new_mailbox[ep_sq] == EMPTY_PIECE && new_mailbox[start_sq] == EMPTY_PIECE && new_mailbox[pawn_sq] == expected_pawn) {
+                new_ep = ep_sq;
+            }
+        }
+    }
+
+    int new_half = 0;
+    if (!half.empty()) {
+        try {
+            new_half = std::max(0, std::stoi(half));
+        } catch (const std::exception&) {
+            new_half = 0;
+        }
+    }
+    int new_full = 1;
+    if (!full.empty()) {
+        try {
+            new_full = std::max(1, std::stoi(full));
+        } catch (const std::exception&) {
+            new_full = 1;
+        }
+    }
+
+    // Check that the side NOT to move is not already in check
+    std::swap(pieces, new_pieces);
+    std::swap(colors[0], new_colors[0]);
+    std::swap(colors[1], new_colors[1]);
+    std::swap(colors[2], new_colors[2]);
+    bool opp_in_check = is_in_check((new_side == WHITE) ? BLACK : WHITE);
+    if (opp_in_check) {
+        std::swap(pieces, new_pieces);
+        std::swap(colors[0], new_colors[0]);
+        std::swap(colors[1], new_colors[1]);
+        std::swap(colors[2], new_colors[2]);
+        return false;
+    }
+
+    mailbox = new_mailbox;
+    side_to_move = new_side;
+    en_passant = new_ep;
+    castle_rights = new_castle;
+    half_moves = new_half;
+    full_moves = new_full;
+    state_ply = 0;
+    mg_val[WHITE] = new_mg[WHITE]; mg_val[BLACK] = new_mg[BLACK];
+    eg_val[WHITE] = new_eg[WHITE]; eg_val[BLACK] = new_eg[BLACK];
+    game_phase = new_phase;
+
     compute_hash();
-    NNUE::refresh_accumulator(*this, accum);
+    if (NNUE::is_loaded()) NNUE::refresh_accumulator(*this, accum);
     return true;
 }
 
@@ -215,7 +254,14 @@ void Board::make_move(Move m) {
     int hist_idx = state_ply;
     state_history[hist_idx] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
-                                game_phase, EMPTY_PIECE, accum};
+                                game_phase, EMPTY_PIECE};
+    bool nnue_on = NNUE::is_loaded();
+    if (nnue_on) {
+        if (state_ply >= (int)accum_history.size()) {
+            accum_history.resize(state_history.size());
+        }
+        accum_history[hist_idx] = accum;
+    }
     
     Square from = m.from();
     Square to = m.to();
@@ -226,9 +272,12 @@ void Board::make_move(Move m) {
     Color us = side_to_move;
     Color them = (us == WHITE) ? BLACK : WHITE;
 
-    Square w_ksq = static_cast<Square>(std::countr_zero(pieces[W_KING]));
-    Square b_ksq = static_cast<Square>(std::countr_zero(pieces[B_KING]));
     bool king_moved = (piece_type(p) == KING);
+    Square w_ksq = NO_SQ, b_ksq = NO_SQ;
+    if (nnue_on) {
+        w_ksq = static_cast<Square>(std::countr_zero(pieces[W_KING]));
+        b_ksq = static_cast<Square>(std::countr_zero(pieces[B_KING]));
+    }
 
     // Precompute (before any piece mutation) whether the existing en-passant
     // square could actually be captured by "us" -- matches the same
@@ -249,7 +298,7 @@ void Board::make_move(Move m) {
     if (piece_type(p) == PAWN) pawn_key ^= Zobrist::piece_keys[p][from];
     remove_piece_value(p, from);
     mailbox[from] = EMPTY_PIECE;
-    if (!king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, from, p, false);
+    if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, from, p, false);
 
     // Handle capture
     if (captured != EMPTY_PIECE && flags != EP_CAPTURE) {
@@ -259,7 +308,7 @@ void Board::make_move(Move m) {
         update_hash_piece(captured, to);
         if (piece_type(captured) == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
         remove_piece_value(captured, to);
-        if (!king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, to, captured, false);
+        if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, to, captured, false);
     }
 
     // En-passant capture
@@ -273,7 +322,7 @@ void Board::make_move(Move m) {
         pawn_key ^= Zobrist::piece_keys[cap_p][cap_sq]; // cap_p is always a pawn
         remove_piece_value(cap_p, cap_sq);
         mailbox[cap_sq] = EMPTY_PIECE;
-        if (!king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, cap_sq, cap_p, false);
+        if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, cap_sq, cap_p, false);
     }
 
     // Handle Promotion
@@ -292,7 +341,7 @@ void Board::make_move(Move m) {
     if (piece_type(place_piece) == PAWN) pawn_key ^= Zobrist::piece_keys[place_piece][to];
     add_piece_value(place_piece, to);
     mailbox[to] = place_piece;
-    if (!king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, to, place_piece, true);
+    if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, to, place_piece, true);
 
     // Castling
     if (flags == KING_CASTLE) {
@@ -329,7 +378,7 @@ void Board::make_move(Move m) {
     }
     
     // Update castling rights
-    const int castling_rights_update[64] = {
+    static constexpr int castling_rights_update[64] = {
         13, 15, 15, 15, 12, 15, 15, 14,
         15, 15, 15, 15, 15, 15, 15, 15,
         15, 15, 15, 15, 15, 15, 15, 15,
@@ -352,16 +401,14 @@ void Board::make_move(Move m) {
     if (us == BLACK) full_moves++;
     state_ply++;
 
-    if (king_moved) {
+    if (nnue_on && king_moved) {
         NNUE::refresh_accumulator(*this, accum);
     }
 }
 
 void Board::unmake_move(Move m) {
     state_ply--;
-    // No clamp needed: this index was necessarily grown for in make_move
-    // when this same ply was pushed (see the growth check there).
-    State state = state_history[state_ply];
+    const State& state = state_history[state_ply];
     
     Square from = m.from();
     Square to = m.to();
@@ -377,11 +424,11 @@ void Board::unmake_move(Move m) {
     if (flags >= N_PROMO && flags <= Q_PROMO_CAP) {
         clear_bit(pieces[p], to);
         p = (us == WHITE) ? W_PAWN : B_PAWN;
-        set_bit(pieces[p], to); // temporary, will be moved
+    } else {
+        clear_bit(pieces[p], to);
     }
     
     // Move piece back
-    clear_bit(pieces[p], to);
     clear_bit(colors[us], to);
     clear_bit(colors[BOTH], to);
 
@@ -435,10 +482,39 @@ void Board::unmake_move(Move m) {
     mg_val[WHITE] = state.mg_val[WHITE]; mg_val[BLACK] = state.mg_val[BLACK];
     eg_val[WHITE] = state.eg_val[WHITE]; eg_val[BLACK] = state.eg_val[BLACK];
     game_phase = state.game_phase;
-    accum = state.accum;
+    if (NNUE::is_loaded()) accum = accum_history[state_ply];
 
     side_to_move = us;
     if (us == BLACK) full_moves--;
+}
+
+void Board::make_null_move() {
+    if (state_ply >= (int)state_history.size()) {
+        state_history.resize(state_history.size() * 2);
+    }
+    state_history[state_ply] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
+                                {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
+                                game_phase, EMPTY_PIECE};
+    if (en_passant != NO_SQ) {
+        U64 ep_pawns = pieces[(side_to_move == WHITE) ? W_PAWN : B_PAWN];
+        if (ep_is_capturable(side_to_move, ep_pawns, en_passant)) {
+            hash_key ^= Zobrist::enpassant_keys[en_passant % 8];
+        }
+        en_passant = NO_SQ;
+    }
+    hash_key ^= Zobrist::side_key;
+    side_to_move = (side_to_move == WHITE) ? BLACK : WHITE;
+    half_moves++;
+    state_ply++;
+}
+
+void Board::unmake_null_move() {
+    state_ply--;
+    const State& state = state_history[state_ply];
+    en_passant = state.ep;
+    half_moves = state.half_moves;
+    hash_key = state.hash;
+    side_to_move = (side_to_move == WHITE) ? BLACK : WHITE;
 }
 
 void Board::print() const {

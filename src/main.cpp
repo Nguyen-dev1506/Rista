@@ -7,14 +7,11 @@
 #include <iostream>
 
 int main(int argc, char* argv[]) {
-    std::cout << "Initializing Rista Engine (Bitboard)..." << std::endl;
     Bitboards::init();
     Magic::init();
     Zobrist::init();
 
-    std::cout << "Initialization Complete." << std::endl;
-
-    UCI::loop(argv[0]);
+    UCI::loop(argc > 0 && argv[0] ? argv[0] : "rista");
 
     return 0;
 }

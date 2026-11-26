@@ -16,7 +16,17 @@ namespace Eval {
     extern const int* eg_table[6];
     int get_sq(Color c, Square sq);
 
-    int evaluate(const Board& board);
+    struct PawnEntry {
+        U64 key = 0;
+        int mg[2] = {0, 0};
+        int eg[2] = {0, 0};
+        U64 passed[2] = {0, 0};
+    };
+    constexpr int PAWN_TABLE_BITS = 14;
+    constexpr size_t PAWN_TABLE_SIZE = size_t(1) << PAWN_TABLE_BITS;
+    constexpr U64 PAWN_TABLE_MASK = PAWN_TABLE_SIZE - 1;
+
+    int evaluate(const Board& board, PawnEntry* pawn_table = nullptr);
 }
 
 #endif

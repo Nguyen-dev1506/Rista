@@ -179,17 +179,6 @@ namespace Eval {
         }
     }
 
-    struct PawnEntry {
-        U64 key = 0;
-        int mg[2] = {0, 0};
-        int eg[2] = {0, 0};
-        U64 passed[2] = {0, 0};
-    };
-    constexpr int PAWN_TABLE_BITS = 14;
-    constexpr size_t PAWN_TABLE_SIZE = size_t(1) << PAWN_TABLE_BITS;
-    constexpr U64 PAWN_TABLE_MASK = PAWN_TABLE_SIZE - 1;
-    thread_local PawnEntry pawn_table[PAWN_TABLE_SIZE];
-
     void build_pawn_entry(const Board& board, PawnEntry& e) {
         e.key = board.pawn_key;
         e.mg[WHITE] = e.mg[BLACK] = e.eg[WHITE] = e.eg[BLACK] = 0;
@@ -235,13 +224,17 @@ namespace Eval {
         }
     }
 
-    inline const PawnEntry& probe_pawn_entry(const Board& board) {
-        PawnEntry& e = pawn_table[board.pawn_key & PAWN_TABLE_MASK];
+    inline const PawnEntry& probe_pawn_entry(const Board& board, PawnEntry* table) {
+        if (!table) {
+            static thread_local PawnEntry fallback_table[PAWN_TABLE_SIZE];
+            table = fallback_table;
+        }
+        PawnEntry& e = table[board.pawn_key & PAWN_TABLE_MASK];
         if (e.key != board.pawn_key) build_pawn_entry(board, e);
         return e;
     }
 
-    int evaluate(const Board& board) {
+    int evaluate(const Board& board, PawnEntry* pawn_table) {
         if (NNUE::is_loaded()) {
             return NNUE::evaluate(board, board.accum);
         }
@@ -273,7 +266,7 @@ namespace Eval {
         int w_king_sq = lsb(board.pieces[W_KING]);
         int b_king_sq = lsb(board.pieces[B_KING]);
 
-        const PawnEntry& pawn_entry = probe_pawn_entry(board);
+        const PawnEntry& pawn_entry = probe_pawn_entry(board, pawn_table);
         int pawn_mg[2] = {pawn_entry.mg[WHITE], pawn_entry.mg[BLACK]};
         int pawn_eg[2] = {pawn_entry.eg[WHITE], pawn_entry.eg[BLACK]};
         int mob_mg[2] = {0, 0}, mob_eg[2] = {0, 0};
@@ -454,7 +447,6 @@ namespace Eval {
                             if ((sq % 8) < 7) adj_files |= (file_mask << 1);
                             
                             U64 rank_mask = (color == WHITE) ? 0x00000000FFFFFF00ULL : 0x00FFFFFF00000000ULL;
-                            U64 ks_zone = (file_mask | adj_files) & rank_mask;
                             
                             int ks_penalty = 0;
                             
@@ -535,17 +527,15 @@ namespace Eval {
         eg[BLACK] += pawn_eg[BLACK] + mob_eg[BLACK] + ks_eg[BLACK];
 
         if (gamePhase >= 20) {
-            int w_undeveloped = 0;
-            if (board.piece_on(B1) == W_KNIGHT) { mg[WHITE] -= 15; w_undeveloped++; }
-            if (board.piece_on(G1) == W_KNIGHT) { mg[WHITE] -= 15; w_undeveloped++; }
-            if (board.piece_on(C1) == W_BISHOP) { mg[WHITE] -= 15; w_undeveloped++; }
-            if (board.piece_on(F1) == W_BISHOP) { mg[WHITE] -= 15; w_undeveloped++; }
+            if (board.piece_on(B1) == W_KNIGHT) { mg[WHITE] -= 15; }
+            if (board.piece_on(G1) == W_KNIGHT) { mg[WHITE] -= 15; }
+            if (board.piece_on(C1) == W_BISHOP) { mg[WHITE] -= 15; }
+            if (board.piece_on(F1) == W_BISHOP) { mg[WHITE] -= 15; }
 
-            int b_undeveloped = 0;
-            if (board.piece_on(B8) == B_KNIGHT) { mg[BLACK] -= 15; b_undeveloped++; }
-            if (board.piece_on(G8) == B_KNIGHT) { mg[BLACK] -= 15; b_undeveloped++; }
-            if (board.piece_on(C8) == B_BISHOP) { mg[BLACK] -= 15; b_undeveloped++; }
-            if (board.piece_on(F8) == B_BISHOP) { mg[BLACK] -= 15; b_undeveloped++; }
+            if (board.piece_on(B8) == B_KNIGHT) { mg[BLACK] -= 15; }
+            if (board.piece_on(G8) == B_KNIGHT) { mg[BLACK] -= 15; }
+            if (board.piece_on(C8) == B_BISHOP) { mg[BLACK] -= 15; }
+            if (board.piece_on(F8) == B_BISHOP) { mg[BLACK] -= 15; }
         }
 
         int mgScore = mg[WHITE] - mg[BLACK];

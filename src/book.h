@@ -7,7 +7,7 @@
 
 namespace Book {
     void init(const std::string& path);
-    uint16_t get_move(const Board& board);
+    uint16_t get_move(Board& board);
     bool is_loaded();
 }
 

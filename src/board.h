@@ -57,6 +57,8 @@ public:
 
     void make_move(Move m);
     void unmake_move(Move m);
+    void make_null_move();
+    void unmake_null_move();
 
     struct State {
         Square ep;
@@ -68,10 +70,10 @@ public:
         int eg_val[2];
         int game_phase;
         Piece captured;
-        NNUE::Accumulator accum;
     };
     
     std::vector<State> state_history;
+    std::vector<NNUE::Accumulator> accum_history;
     int state_ply;
     
     NNUE::Accumulator accum;

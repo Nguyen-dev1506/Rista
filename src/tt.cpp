@@ -110,7 +110,7 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
 
     bool same_key = (real_key(entry) == key);
     uint8_t entry_age = entry.flag_age >> 2;
-    int16_t clamped_eval = static_cast<int16_t>(std::clamp(eval, -32767, 32767));
+    int16_t clamped_eval = (eval == TT_NO_EVAL) ? TT_NO_EVAL : static_cast<int16_t>(std::clamp(eval, -32767, 32767));
 
     // Replacement scheme
     if (same_key) {
@@ -118,9 +118,17 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
             // Keep the deeper entry, but maybe update age/best_move/eval snapshot
             if (best_move != 0) entry.best_move = best_move;
             entry.flag_age = (current_age << 2) | (entry.flag_age & 3);
-            entry.eval = clamped_eval;
+            if (clamped_eval != TT_NO_EVAL) entry.eval = clamped_eval;
             entry.key = key ^ pack_data(entry.score, entry.eval, entry.best_move, entry.depth, entry.flag_age);
             slot = entry;
+            return;
+        }
+        if (entry.depth == depth && (entry.flag_age & 3) == TT_EXACT && flag != TT_EXACT) {
+            if (best_move != 0 && entry.best_move == 0) {
+                entry.best_move = best_move;
+                entry.key = key ^ pack_data(entry.score, entry.eval, entry.best_move, entry.depth, entry.flag_age);
+                slot = entry;
+            }
             return;
         }
     } else {
@@ -134,10 +142,12 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
     else if (clamped_depth > 127) clamped_depth = 127;
 
     entry.score = score;
-    entry.eval = clamped_eval;
+    entry.eval = (clamped_eval != TT_NO_EVAL || !same_key) ? clamped_eval : entry.eval;
     entry.depth = clamped_depth;
     entry.flag_age = (current_age << 2) | (flag & 3);
-    entry.best_move = best_move;
+    if (best_move != 0 || !same_key) {
+        entry.best_move = best_move;
+    }
     entry.key = key ^ pack_data(entry.score, entry.eval, entry.best_move, entry.depth, entry.flag_age);
     slot = entry;
 }

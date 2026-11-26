@@ -25,10 +25,7 @@ namespace Search {
 
     void init_LMR();
     void clear_history();
-    int score_move(const Board& board, Move m, uint16_t tt_move, int ply);
-    int negamax(Board& board, int depth, int ply, int alpha, int beta, bool do_null, int root_depth, uint16_t excluded_move = 0);
-    int quiescence(Board& board, int alpha, int beta, int ply);
-    void start_search(Board board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads = 1, long long node_limit = 0);
+    void start_search(Board board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads = 1, long long node_limit = 0, bool infinite = false);
     uint64_t perft(Board& board, int depth);
 }
 

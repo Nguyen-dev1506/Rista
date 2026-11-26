@@ -98,7 +98,6 @@ namespace MoveGen {
         U64 pieces = board.pieces[p];
         U64 enemies = board.occ(us == WHITE ? BLACK : WHITE);
         U64 empty = ~board.occ();
-        U64 mask = captures_only ? enemies : (enemies | empty);
         
         while (pieces) {
             int from = pop_lsb(pieces);
@@ -112,11 +111,17 @@ namespace MoveGen {
                 default: break;
             }
             
-            attacks &= mask;
-            while (attacks) {
-                int to = pop_lsb(attacks);
-                uint16_t flag = (enemies & (1ULL << to)) ? CAPTURE : QUIET;
-                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), flag));
+            U64 caps = attacks & enemies;
+            while (caps) {
+                int to = pop_lsb(caps);
+                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), CAPTURE));
+            }
+            if (!captures_only) {
+                U64 quiets = attacks & empty;
+                while (quiets) {
+                    int to = pop_lsb(quiets);
+                    list.add(Move(static_cast<Square>(from), static_cast<Square>(to), QUIET));
+                }
             }
         }
     }
@@ -132,32 +137,32 @@ namespace MoveGen {
         generate_piece_moves(board, list, us == WHITE ? W_QUEEN : B_QUEEN, captures_only);
         generate_piece_moves(board, list, us == WHITE ? W_KING : B_KING, captures_only);
         
-        if (!captures_only) {
+        if (!captures_only && board.castle_rights != 0) {
             // Castling
-            if (us == WHITE && !board.is_in_check(WHITE)) {
-                if (board.castle_rights & WK) {
+            if (us == WHITE && (board.castle_rights & (WK | WQ)) && board.piece_on(E1) == W_KING && !board.is_in_check(WHITE)) {
+                if ((board.castle_rights & WK) && board.piece_on(H1) == W_ROOK) {
                     if (!get_bit(board.occ(), F1) && !get_bit(board.occ(), G1)) {
                         if (!board.is_attacked(F1, BLACK) && !board.is_attacked(G1, BLACK)) {
                             list.add(Move(E1, G1, KING_CASTLE));
                         }
                     }
                 }
-                if (board.castle_rights & WQ) {
+                if ((board.castle_rights & WQ) && board.piece_on(A1) == W_ROOK) {
                     if (!get_bit(board.occ(), D1) && !get_bit(board.occ(), C1) && !get_bit(board.occ(), B1)) {
                         if (!board.is_attacked(D1, BLACK) && !board.is_attacked(C1, BLACK)) {
                             list.add(Move(E1, C1, QUEEN_CASTLE));
                         }
                     }
                 }
-            } else if (us == BLACK && !board.is_in_check(BLACK)) {
-                if (board.castle_rights & BK) {
+            } else if (us == BLACK && (board.castle_rights & (BK | BQ)) && board.piece_on(E8) == B_KING && !board.is_in_check(BLACK)) {
+                if ((board.castle_rights & BK) && board.piece_on(H8) == B_ROOK) {
                     if (!get_bit(board.occ(), F8) && !get_bit(board.occ(), G8)) {
                         if (!board.is_attacked(F8, WHITE) && !board.is_attacked(G8, WHITE)) {
                             list.add(Move(E8, G8, KING_CASTLE));
                         }
                     }
                 }
-                if (board.castle_rights & BQ) {
+                if ((board.castle_rights & BQ) && board.piece_on(A8) == B_ROOK) {
                     if (!get_bit(board.occ(), D8) && !get_bit(board.occ(), C8) && !get_bit(board.occ(), B8)) {
                         if (!board.is_attacked(D8, WHITE) && !board.is_attacked(C8, WHITE)) {
                             list.add(Move(E8, C8, QUEEN_CASTLE));

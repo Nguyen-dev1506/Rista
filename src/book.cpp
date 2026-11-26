@@ -84,13 +84,23 @@ namespace Book {
         }
 
         file.seekg(0, std::ios::end);
-        size_t size = file.tellg();
+        std::streamoff raw_size = file.tellg();
+        if (raw_size <= 0) {
+            has_book = false;
+            return;
+        }
+        size_t size = static_cast<size_t>(raw_size);
+        size -= (size % sizeof(Entry));
+        if (size == 0) {
+            has_book = false;
+            return;
+        }
         file.seekg(0, std::ios::beg);
 
         size_t num_entries = size / sizeof(Entry);
         entries.resize(num_entries);
         file.read(reinterpret_cast<char*>(entries.data()), size);
-        has_book = true;
+        has_book = static_cast<bool>(file);
         
         // Endianness swap for Polyglot (Big Endian)
         for (auto& entry : entries) {
@@ -100,7 +110,7 @@ namespace Book {
         }
     }
 
-    uint16_t get_move(const Board& board) {
+    uint16_t get_move(Board& board) {
         if (!has_book) return 0;
         
         uint64_t hash = compute_polyglot_hash(board);
@@ -122,7 +132,6 @@ namespace Book {
         
         std::vector<uint16_t> possible_moves;
         std::vector<int> weights;
-        int total_weight = 0;
         
         for (size_t i = first_match; i < entries.size(); i++) {
             if (entries[i].key != hash) break;
@@ -165,14 +174,15 @@ namespace Book {
             for (int j = 0; j < list.count; j++) {
                 Move m = list.moves[j];
                 if (m.from() == from && m.to() == to) {
-                    if (promo != 0 && (m.flags() & 3) != (flag & 3)) continue;
+                    if (promo == 0 && m.flags() >= N_PROMO) continue;
+                    if (promo != 0 && (m.flags() < N_PROMO || (m.flags() & 3) != (flag & 3))) continue;
                     
-                    Board temp = board;
-                    temp.make_move(m);
-                    if (!temp.is_in_check((temp.side_to_move == WHITE) ? BLACK : WHITE)) {
+                    board.make_move(m);
+                    bool legal = !board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE);
+                    board.unmake_move(m);
+                    if (legal) {
                         possible_moves.push_back(m.move);
                         weights.push_back(entries[i].weight);
-                        total_weight += entries[i].weight;
                     }
                 }
             }
@@ -193,15 +203,13 @@ namespace Book {
             }
         }
 
+        static thread_local std::mt19937 gen(std::random_device{}());
+
         if (top_total == 0) {
-            std::random_device rd;
-            std::mt19937 gen(rd());
             std::uniform_int_distribution<> dis(0, top_moves.size() - 1);
             return top_moves[dis(gen)];
         }
         
-        std::random_device rd;
-        std::mt19937 gen(rd());
         std::uniform_int_distribution<> dis(0, top_total - 1);
         int r_val = dis(gen);
         

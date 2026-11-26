@@ -282,7 +282,10 @@ void init_tablebases(const char *path)
 
   if (initialized) {
     free(path_string);
+    path_string = NULL;
     free(paths);
+    paths = NULL;
+    num_paths = 0;
     struct TBEntry *entry;
     for (i = 0; i < TBnum_piece; i++) {
       entry = (struct TBEntry *)&TB_piece[i];
@@ -297,11 +300,24 @@ void init_tablebases(const char *path)
 	free_dtz_entry(DTZ_table[i].entry);
   } else {
     init_indices();
+    LOCK_INIT(TB_MUTEX);
     initialized = 1;
   }
 
+  TBnum_piece = TBnum_pawn = 0;
+  TB_LARGEST = 0;
+
+  for (i = 0; i < (1 << TBHASHBITS); i++)
+    for (j = 0; j < HSHMAX; j++) {
+      TB_hash[i][j].key = 0ULL;
+      TB_hash[i][j].ptr = NULL;
+    }
+
+  for (i = 0; i < DTZ_ENTRIES; i++)
+    DTZ_table[i].entry = NULL;
+
   const char *p = path;
-  if (strlen(p) == 0 || !strcmp(p, "<empty>")) return;
+  if (!p || strlen(p) == 0 || !strcmp(p, "<empty>")) return;
   path_string = (char *)malloc(strlen(p) + 1);
   strcpy(path_string, p);
   num_paths = 0;
@@ -319,20 +335,6 @@ void init_tablebases(const char *path)
     paths[i] = &path_string[j];
     while (path_string[j]) j++;
   }
-
-  LOCK_INIT(TB_MUTEX);
-
-  TBnum_piece = TBnum_pawn = 0;
-  TB_LARGEST = 0;
-
-  for (i = 0; i < (1 << TBHASHBITS); i++)
-    for (j = 0; j < HSHMAX; j++) {
-      TB_hash[i][j].key = 0ULL;
-      TB_hash[i][j].ptr = NULL;
-    }
-
-  for (i = 0; i < DTZ_ENTRIES; i++)
-    DTZ_table[i].entry = NULL;
 
   for (i = 1; i < 6; i++) {
     sprintf(str, "K%cvK", pchr[i]);

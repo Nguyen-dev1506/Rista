@@ -16,13 +16,24 @@ extern "C" {
 }
 
 namespace UCI {
+    static std::string trim_str(const std::string& s) {
+        size_t start = s.find_first_not_of(" \t\r\n");
+        if (start == std::string::npos) return "";
+        size_t end = s.find_last_not_of(" \t\r\n");
+        return s.substr(start, end - start + 1);
+    }
+
     Move parse_move(Board& board, const std::string& move_str) {
         MoveList list;
         MoveGen::generate_pseudo_legal(board, list, false);
         for (int i = 0; i < list.count; i++) {
             Move m = list.moves[i];
             if (move_str == move_to_uci(m)) {
-                return m;
+                board.make_move(m);
+                bool legal = !board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE);
+                board.unmake_move(m);
+                if (legal) return m;
+                return Move();
             }
         }
         return Move();
@@ -31,7 +42,9 @@ namespace UCI {
     void loop(const char* exe_path) {
         Search::init_LMR();
         tb_init("syzygy");
-        std::cout << "info string Syzygy tablebases default loaded, largest: " << TB_LARGEST << std::endl;
+        if (TB_LARGEST > 0) {
+            std::cout << "info string Syzygy tablebases default loaded, largest: " << TB_LARGEST << std::endl;
+        }
         std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
         
         std::filesystem::path nnue_path = exe_dir / "nets" / "rista_compact_latest_2.nnue";
@@ -53,12 +66,14 @@ namespace UCI {
         std::thread search_thread;
         
         while (std::getline(std::cin, line)) {
+            line = trim_str(line);
+            if (line.empty()) continue;
             std::istringstream iss(line);
             std::string token;
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 3.7" << std::endl;
+                std::cout << "id name Rista 3.8" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -74,11 +89,18 @@ namespace UCI {
                 std::cout << "readyok" << std::endl;
             } else if (token == "setoption") {
                 std::string name, value;
-                iss >> token; // name
-                iss >> name;
-                iss >> token; // value
-                iss >> std::ws;
-                std::getline(iss, value);
+                iss >> token; // "name"
+                if (token == "name") {
+                    while (iss >> token) {
+                        if (token == "value") break;
+                        if (!name.empty()) name += " ";
+                        name += token;
+                    }
+                    if (token == "value") {
+                        std::getline(iss, value);
+                        value = trim_str(value);
+                    }
+                }
                 
                 if (name == "Hash") {
                     try {
@@ -125,6 +147,10 @@ namespace UCI {
                         // NNUE::init(value); // temporarily disabled, see loop() note above
                     }
                 } else if (name == "SyzygyPath") {
+                    if (search_thread.joinable()) {
+                        Search::time_over = true;
+                        search_thread.join();
+                    }
                     tb_init(value.c_str());
                     if (TB_LARGEST > 0) {
                         std::cout << "info string Syzygy tablebases loaded, largest: " << TB_LARGEST << "\n";
@@ -139,11 +165,6 @@ namespace UCI {
                 }
                 TT.clear();
                 Search::clear_history();
-            } else if (token == "isready") {
-                if (NNUE::is_loaded() == false) {
-                    // NNUE::init("nets/rista_compact_latest_2.nnue"); // temporarily disabled, see loop() note above
-                }
-                std::cout << "readyok" << std::endl;
             } else if (token == "position") {
                 if (search_thread.joinable()) {
                     Search::time_over = true;
@@ -151,6 +172,7 @@ namespace UCI {
                 }
                 std::string pos_type;
                 iss >> pos_type;
+                bool fen_ok = true;
                 if (pos_type == "startpos") {
                     board.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
                     iss >> token; // "moves"
@@ -166,19 +188,25 @@ namespace UCI {
                         }
                         fen += temp + " ";
                     }
-                    board.set_fen(fen);
+                    fen_ok = board.set_fen(fen);
                     if (!hit_moves) iss >> token; // "moves"
                 }
                 
-                while (iss >> token) {
-                    Move m = parse_move(board, token);
-                    if (m.is_valid()) {
-                        board.make_move(m);
+                if (fen_ok) {
+                    while (iss >> token) {
+                        Move m = parse_move(board, token);
+                        if (m.is_valid()) {
+                            board.make_move(m);
+                        } else {
+                            break;
+                        }
                     }
                 }
             } else if (token == "eval") {
+                if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
                 std::cout << "info string Eval: " << Eval::evaluate(board) << std::endl;
             } else if (token == "moves") {
+                if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
                 MoveList list;
                 MoveGen::generate_pseudo_legal(board, list, false);
                 for (int i = 0; i < list.count; i++) {
@@ -195,17 +223,11 @@ namespace UCI {
                 int time = 0;
                 int wtime = 0, btime = 0, winc = 0, binc = 0, movestogo = 0;
                 bool has_movetime = false;
+                bool has_wtime = false, has_btime = false, has_nodes = false;
                 long long nodes_limit = 0;
                 int mate_moves = 0;
                 bool saw_infinite = false;
                 bool saw_limit = false;   // co doc duoc MOT gioi han hop le nao chua
-                // FIX: `iss >> x` that bai (thieu so, hoac chu thay vi so) lam
-                // stream vao trang thai fail, nen MOI token sau do bi bo qua --
-                // "go depth movetime 1000" mat luon movetime. Va gia tri con lai
-                // (depth 64 / time 0) chinh la "khong gioi han", nen bat ky `go`
-                // hong nao cung thanh search VO HAN: engine im lang mai mai,
-                // trong y het treo. Do duoc: `go depth`, `go`, `go movetime`,
-                // `go wtime` -- ca 4 deu khong bao gio tra bestmove.
                 auto rd_i = [&](int& out) {
                     if (iss >> out) { saw_limit = true; return; }
                     iss.clear();
@@ -218,70 +240,57 @@ namespace UCI {
                 };
                 while (iss >> token) {
                     if (token == "depth") rd_i(depth);
-                    else if (token == "wtime") rd_i(wtime);
-                    else if (token == "btime") rd_i(btime);
+                    else if (token == "wtime") { rd_i(wtime); has_wtime = true; }
+                    else if (token == "btime") { rd_i(btime); has_btime = true; }
                     else if (token == "winc") rd_i(winc);
                     else if (token == "binc") rd_i(binc);
                     else if (token == "movestogo") rd_i(movestogo);
                     else if (token == "movetime") { rd_i(time); has_movetime = true; }
                     else if (token == "infinite") { depth = 64; saw_infinite = true; saw_limit = true; }
                     else if (token == "ponder") { /* not implemented */ }
-                    else if (token == "nodes") rd_ll(nodes_limit);
+                    else if (token == "nodes") { rd_ll(nodes_limit); has_nodes = true; }
                     else if (token == "mate") rd_i(mate_moves);
                 }
-                // San an toan: neu khong doc duoc gioi han nao va cung khong phai
-                // `go infinite`, dung depth 8 thay vi search vo han. Mot GUI gui
-                // `go` hong van luon nhan duoc bestmove.
                 if (!saw_limit && !saw_infinite) depth = 8;
                 if (depth <= 0) depth = 8;
-                if (!has_movetime) {
+                if (has_nodes && nodes_limit <= 0) nodes_limit = 1;
+                if (has_movetime) {
+                    if (time <= 0) time = 1;
+                } else if (!saw_infinite) {
+                    bool has_clock = (board.side_to_move == WHITE) ? has_wtime : has_btime;
                     int my_time = (board.side_to_move == WHITE) ? wtime : btime;
                     int my_inc  = (board.side_to_move == WHITE) ? winc  : binc;
-                    if (my_time > 0) {
-                        int moves_left = (movestogo > 0) ? movestogo : 30;
-                        time = my_time / moves_left + (my_inc * 3 / 4);
-                        // FIX: buffer 50ms co dinh lam `time` VE 0 khi dong ho
-                        // gan can. Va time == 0 nghia la "KHONG GIOI HAN" ->
-                        // search vo han -> treo -> thua gio, dung luc te nhat.
-                        // Do duoc: `go wtime 50 btime 50` truoc day KHONG BAO
-                        // GIO tra bestmove (50/30 = 1, roi min(1, 50-50=0) = 0).
-                        // Buffer gio ti le theo dong ho con lai, va time bi kep
-                        // san duoi o 1ms.
-                        // Du tru an toan TI LE theo dong ho con lai, khong phai
-                        // hang so. Voi `movestogo 1` va 30s, cong thuc goc chi
-                        // chua 45ms -- qua mong cho giai thuc, noi GUI va tien
-                        // trinh cong them do tre. Cong them Move Overhead do
-                        // trong tai dat (chuan UCI).
-                        int reserve = std::max(50, my_time / 20) + move_overhead;
-                        if (my_time <= 200) reserve = my_time / 4 + move_overhead;
-                        time = std::min(time, my_time - reserve);
-                        if (my_time - 50 >= 50 && time < 50) time = 50;
-                        // time == 0 nghia la KHONG GIOI HAN -> search vo han ->
-                        // treo -> thua gio. Phai kep san duoi.
-                        if (time < 1) time = 1;
+                    if (has_clock) {
+                        if (my_time <= 0) {
+                            time = 1;
+                        } else {
+                            int moves_left = (movestogo > 0) ? movestogo : 30;
+                            time = my_time / moves_left + (my_inc * 3 / 4);
+                            int reserve = std::max(50, my_time / 20) + move_overhead;
+                            if (my_time <= 200) reserve = my_time / 4 + move_overhead;
+                            time = std::min(time, my_time - reserve);
+                            if (time < 1) time = 1;
+                        }
                     }
                 }
-                // Soft limit: only used to decide whether to start another ID
-                // iteration, never to abort mid-search. "time" above remains the
-                // hard limit exactly as computed/fixed before -- untouched here.
                 int soft_time = time;
                 if (!has_movetime && time > 0) {
-                    soft_time = time * 6 / 10; // ~60% of the hard limit
+                    soft_time = std::max(1, time * 6 / 10); // ~60% of the hard limit
                 }
                 if (search_thread.joinable()) {
                     Search::time_over = true;
                     search_thread.join();
                 }
                 Search::time_over = false;
-                // FIX: truyen ca nodes_limit (truoc day parse roi bo di).
                 search_thread = std::thread(Search::start_search, board, depth, time, soft_time,
-                                            num_threads, nodes_limit);
+                                            num_threads, nodes_limit, saw_infinite);
             } else if (token == "stop") {
                 Search::time_over = true;
                 if (search_thread.joinable()) {
                     search_thread.join();
                 }
             } else if (token == "perft") {
+                if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
                 int depth = 5;
                 if (iss >> token) depth = std::stoi(token);
                 auto start = std::chrono::steady_clock::now();
@@ -291,6 +300,7 @@ namespace UCI {
                 std::cout << "Depth " << depth << ": " << nodes << " nodes, "
                           << elapsed.count() << " seconds\n";
             } else if (token == "d") {
+                if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
                 board.print();
             } else if (token == "quit") {
                 Search::time_over = true;
