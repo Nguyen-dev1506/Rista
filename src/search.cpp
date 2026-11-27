@@ -715,14 +715,7 @@ namespace Search {
         }
 
         if (excluded_move == 0 && depth >= 4 && tt_move == 0 && !in_check) {
-            if (is_pv) {
-                int R = depth - 2;
-                negamax(td, board, R, ply, alpha, beta, false, root_depth);
-                if (time_over && abort_allowed.load(std::memory_order_relaxed)) return 0;
-                tt_move = TT.probe_move(board.hash_key);
-            } else {
-                depth--; // IIR for non-PV nodes
-            }
+            depth--; // IIR
         }
 
         if (excluded_move == 0 && do_null && !is_pv && !in_check && depth >= 3 && ply > 0 && non_pawn_count > 0
@@ -852,10 +845,11 @@ namespace Search {
                         if (see(board, m) < -50 * depth) continue;
                     }
                 } else if (is_capture && depth <= 6) {
-                    if (see(board, m) < -90 * depth) continue;
+                    if (see(board, m) < -110 * depth) continue;
                 }
             }
 
+            int move_quiet_hist = is_quiet ? get_quiet_history(td, board, m, ply) : 0;
             Piece moved_piece = board.piece_on(m.from());
             board.make_move(m);
             TT.prefetch(board.hash_key);
@@ -903,11 +897,12 @@ namespace Search {
                 if (depth >= 3 && !in_check && !gives_check && !is_capture && is_quiet
                     && !is_mate_score(alpha) && m.move != td.killer_moves[ply][0]) {
                     R = LMR[std::min(63, depth)][std::min(63, legal_moves)];
-                    if (!is_pv) R++;
-                    
-                    int hist = td.history[stm][m.from()][m.to()];
-                    if (hist > 4000) R--;
-                    else if (hist < -4000) R++;
+                    if (!is_pv) {
+                        R++;
+                        if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) R++;
+                    }
+                    if (m.move == td.killer_moves[ply][1] || m.move == picker.cm) R--;
+                    R -= std::clamp(move_quiet_hist / 8192, -2, 2);
                     
                     int max_r = std::max(0, depth - 2 + extension);
                     R = std::clamp(R, 0, max_r);

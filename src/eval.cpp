@@ -6,130 +6,128 @@
 #include <cmath>
 
 namespace Eval {
-    const int PieceValueMG[6] = { 82, 337, 365, 477, 1025, 20000 };
-    const int PieceValueEG[6] = { 94, 281, 297, 512,  936, 20000 };
+    const int PieceValueMG[6] = { 97, 336, 370, 485, 1027, 20000 };
+    const int PieceValueEG[6] = { 136, 265, 293, 513,  944, 20000 };
 
     // Per-piece-type mobility weights, indexed like PieceValueMG/EG
-    // (PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING). Knights/bishops weigh more
-    // per safe square since mobility matters more for minor piece value;
-    // queens weigh least since they're already inherently mobile.
-    const int MobilityWeightMG[6] = { 0, 4, 4, 2, 1, 0 };
-    const int MobilityWeightEG[6] = { 0, 5, 5, 3, 2, 0 };
+    // (PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING).
+    const int MobilityWeightMG[6] = { 0, 8, 5, 3, 0, 0 };
+    const int MobilityWeightEG[6] = { 0, 3, 3, 4, 8, 0 };
 
     const int mg_pawn[64] = {
         0, 0, 0, 0, 0, 0, 0, 0,
-        -35, -1, -20, -23, -15, 24, 38, -22,
-        -26, -4, -4, -10, 3, 3, 33, -12,
-        -27, -2, -5, 12, 17, 6, 10, -25,
-        -14, 13, 6, 21, 23, 12, 17, -23,
-        -6, 7, 26, 31, 65, 56, 25, -20,
-        98, 134, 61, 95, 68, 126, 34, -11,
+        -40, 1, -12, -34, -34, -12, 1, -40,
+        -35, -6, -16, -22, -22, -16, -6, -35,
+        -39, -15, -12, -2, -2, -12, -15, -39,
+        -33, -2, -5, 6, 6, -5, -2, -33,
+        -28, 0, 26, 32, 32, 26, 0, -28,
+        28, 68, 78, 66, 66, 78, 68, 28,
         0, 0, 0, 0, 0, 0, 0, 0
     };
 
     const int eg_pawn[64] = {
         0, 0, 0, 0, 0, 0, 0, 0,
-        13, 8, 8, 10, 13, 0, 2, -7,
-        4, 7, -6, 1, 0, -5, -1, -8,
-        13, 9, -3, -7, -7, -8, 3, -1,
-        32, 24, 13, 5, -2, 4, 17, 17,
-        94, 100, 85, 67, 56, 53, 82, 84,
-        178, 173, 158, 134, 147, 132, 165, 187,
+        -36, -43, -38, -30, -30, -38, -43, -36,
+        -41, -44, -46, -40, -40, -46, -44, -41,
+        -32, -38, -47, -49, -49, -47, -38, -32,
+        -17, -24, -35, -43, -43, -35, -24, -17,
+        47, 47, 25, 17, 17, 25, 47, 47,
+        140, 126, 102, 98, 98, 102, 126, 140,
         0, 0, 0, 0, 0, 0, 0, 0
     };
 
     const int mg_knight[64] = {
-        -105, -21, -58, -33, -17, -28, -19, -23,
-        -41, -21, -10, -8, -9, -11, -43, -22,
-        -23, -9, 12, 10, 19, 17, 28, -9,
-        -13, 4, 16, 13, 28, 19, 21, -8,
-        -9, 17, 19, 53, 37, 69, 18, 22,
-        -47, 60, 37, 65, 84, 129, 73, 44,
-        -73, -41, 72, 36, 23, 62, 7, -17,
-        -167, -89, -34, -49, 61, -97, -15, -107
+        -63, -14, -41, -23, -23, -41, -14, -63,
+        -30, -31, -8, -1, -1, -8, -31, -30,
+        -16, 11, 14, 16, 16, 14, 11, -16,
+        -9, 14, 19, 23, 23, 19, 14, -9,
+        8, 18, 44, 43, 43, 44, 18, 8,
+        0, 67, 84, 75, 75, 84, 67, 0,
+        -44, -16, 68, 30, 30, 68, -16, -44,
+        -136, -51, -64, 7, 7, -64, -51, -136
     };
 
     const int eg_knight[64] = {
-        -29, -51, -23, -15, -22, -18, -50, -64,
-        -42, -20, -10, -5, -2, -20, -23, -44,
-        -23, -3, -1, 15, 10, -3, -20, -22,
-        -18, -6, 16, 25, 16, 17, 4, -18,
-        -17, 3, 22, 22, 22, 11, 8, -18,
-        -24, -20, 10, 9, -1, -9, -19, -41,
-        -25, -8, -25, -2, -9, -25, -24, -52,
-        -58, -38, -13, -28, -31, -27, -63, -99
+        -30, -33, -4, -1, -1, -4, -33, -30,
+        -27, -5, 2, 14, 14, 2, -5, -27,
+        -6, 5, 14, 29, 29, 14, 5, -6,
+        -1, 15, 32, 36, 36, 32, 15, -1,
+        -1, 21, 32, 37, 37, 32, 21, -1,
+        -16, -4, 16, 19, 19, 16, -4, -16,
+        -22, 0, -9, 11, 11, -9, 0, -22,
+        -62, -34, -4, -13, -13, -4, -34, -62
     };
 
     const int mg_bishop[64] = {
-        -33, -3, -14, -21, -13, -12, -39, -21,
-        4, 15, 16, 0, 7, 21, 33, 1,
-        0, 15, 15, 15, 14, 27, 18, 10,
-        -6, 13, 13, 26, 34, 12, 10, 4,
-        -4, 5, 19, 50, 37, 37, 7, -2,
-        -16, 37, 43, 40, 35, 50, 37, -2,
-        -26, 16, -18, -13, 30, 59, 18, -47,
-        -29, 4, -82, -37, -25, -42, 7, -8
+        -32, -26, -14, -21, -21, -14, -26, -32,
+        -2, 21, 13, 1, 1, 13, 21, -2,
+        -1, 12, 16, 7, 7, 16, 12, -1,
+        -6, 6, 4, 24, 24, 4, 6, -6,
+        -8, 0, 22, 37, 37, 22, 0, -8,
+        -14, 32, 41, 32, 32, 41, 32, -14,
+        -42, 12, 15, 3, 3, 15, 12, -42,
+        -23, 0, -67, -36, -36, -67, 0, -23
     };
 
     const int eg_bishop[64] = {
-        -23, -9, -23, -5, -9, -16, -5, -17,
-        -14, -18, -7, -1, 4, -9, -15, -27,
-        -12, -3, 8, 10, 13, 3, -7, -15,
-        -6, 3, 13, 19, 7, 10, -3, -9,
-        -3, 9, 12, 9, 14, 10, 3, 2,
-        2, -8, 0, -1, -2, 6, 0, 4,
-        -8, -4, 7, -12, -3, -13, -4, -14,
-        -14, -21, -11, -8, -7, -9, -17, -24
+        -16, -3, -13, -2, -2, -13, -3, -16,
+        -17, -12, -4, 6, 6, -4, -12, -17,
+        -9, -1, 10, 15, 15, 10, -1, -9,
+        -3, 3, 15, 16, 16, 15, 3, -3,
+        4, 9, 14, 14, 14, 14, 9, 4,
+        7, 0, 6, 2, 2, 6, 0, 7,
+        -7, 0, 1, -3, -3, 1, 0, -7,
+        -15, -15, -6, -3, -3, -6, -15, -15
     };
 
     const int mg_rook[64] = {
-        -19, -13, 1, 17, 16, 7, -37, -26,
-        -44, -16, -20, -9, -1, 11, -6, -71,
-        -45, -25, -16, -17, 3, 0, -5, -33,
-        -36, -26, -12, -1, 9, -7, 6, -23,
-        -24, -11, 7, 26, 24, 35, -8, -20,
-        -5, 19, 26, 36, 17, 45, 61, 16,
-        27, 32, 58, 62, 80, 67, 26, 44,
-        32, 42, 32, 51, 63, 9, 31, 43
+        -25, -31, -3, 5, 5, -3, -31, -25,
+        -65, -18, -12, -13, -13, -12, -18, -65,
+        -46, -22, -16, -15, -15, -16, -22, -46,
+        -37, -18, -17, -4, -4, -17, -18, -37,
+        -29, -17, 13, 17, 17, 13, -17, -29,
+        -2, 32, 27, 18, 18, 27, 32, -2,
+        27, 20, 54, 62, 62, 54, 20, 27,
+        29, 28, 12, 48, 48, 12, 28, 29
     };
 
     const int eg_rook[64] = {
-        -9, 2, 3, -1, -5, -13, 4, -20,
-        -6, -6, 0, 2, -9, -9, -11, -3,
-        -4, 0, -5, -1, -7, -12, -8, -16,
-        3, 5, 8, 4, -5, -6, -8, -11,
-        4, 3, 13, 1, 2, 1, -1, 2,
-        7, 7, 7, 5, 4, -3, -5, -3,
-        11, 13, 13, 11, -3, 3, 8, 3,
-        13, 10, 18, 15, 12, 12, 8, 5
+        -11, 4, -5, -7, -7, -5, 4, -11,
+        -4, -9, -5, -4, -4, -5, -9, -4,
+        -10, -4, -9, -5, -5, -9, -4, -10,
+        -3, -1, 1, -1, -1, 1, -1, -3,
+        5, 1, 7, 1, 1, 7, 1, 5,
+        2, 1, 1, 3, 3, 1, 1, 2,
+        5, 8, 5, 0, 0, 5, 8, 5,
+        8, 7, 13, 11, 11, 13, 7, 8
     };
 
     const int mg_queen[64] = {
-        -1, -18, -9, 10, -15, -25, -31, -50,
-        -35, -8, 11, 2, 8, 15, -3, 1,
-        -14, 2, -11, -2, -5, 2, 14, 5,
-        -9, -26, -9, -10, -2, -4, 3, -3,
-        -27, -27, -16, -16, -1, 17, -2, 1,
-        -13, -17, 7, 8, 29, 56, 47, 57,
-        -24, -39, -5, 1, -16, 57, 28, 54,
-        -28, 0, 29, 12, 59, 44, 43, 45
+        -28, -26, -18, -2, -2, -18, -26, -28,
+        -19, -7, 11, 5, 5, 11, -7, -19,
+        -7, 6, -7, -6, -6, -7, 6, -7,
+        -8, -14, -9, -9, -9, -9, -14, -8,
+        -16, -17, -2, -12, -12, -2, -17, -16,
+        20, 13, 29, 16, 16, 29, 13, 20,
+        13, -8, 24, -10, -10, 24, -8, 13,
+        7, 19, 34, 33, 33, 34, 19, 7
     };
 
     const int eg_queen[64] = {
-        -33, -28, -22, -43, -5, -32, -20, -41,
-        -22, -23, -30, -16, -16, -23, -36, -32,
-        -16, -27, 15, 6, 9, 17, 10, 5,
-        -18, 28, 19, 47, 31, 34, 12, 11,
-        3, 22, 24, 45, 57, 40, 57, 36,
-        -20, 6, 9, 49, 47, 35, 19, 9,
-        -17, 20, 32, 41, 58, 25, 30, 0,
-        -9, 22, 22, 27, 27, 19, 10, 20
+        -45, -32, -35, -31, -31, -35, -32, -45,
+        -35, -37, -34, -23, -23, -34, -37, -35,
+        -13, -17, 8, -1, -1, 8, -17, -13,
+        -11, 12, 18, 31, 31, 18, 12, -11,
+        12, 32, 24, 43, 43, 24, 32, 12,
+        -13, 5, 14, 40, 40, 14, 5, -13,
+        -16, 17, 20, 41, 41, 20, 17, -16,
+        -2, 8, 12, 19, 19, 12, 8, -2
     };
 
     const int mg_king[64] = {
-        -15, 36, 12, -54, 8, -28, 24, 14,
-        1, 7, -8, -64, -43, -16, 9, 8,
-        -14, -14, -22, -46, -44, -30, -15, -27,
+        -15, 36, 12, -53, 5, -26, 22, 14,
+        1, 7, -8, -64, -43, -16, 10, 9,
+        -14, -14, -22, -46, -44, -30, -14, -27,
         -49, -1, -27, -39, -46, -44, -33, -51,
         -17, -20, -12, -27, -30, -25, -14, -36,
         -9, 24, 2, -16, -20, 6, 22, -22,
@@ -138,14 +136,14 @@ namespace Eval {
     };
 
     const int eg_king[64] = {
-        -53, -34, -21, -11, -28, -14, -24, -43,
-        -27, -11, 4, 13, 14, 4, -5, -17,
-        -19, -3, 11, 21, 23, 16, 7, -9,
-        -18, -4, 21, 24, 27, 23, 9, -11,
-        -8, 22, 24, 27, 26, 33, 26, 3,
-        10, 17, 23, 15, 20, 45, 44, 13,
-        -12, 17, 14, 17, 17, 38, 23, 11,
-        -74, -35, -18, -18, -11, 15, 4, -17
+        -49, -34, -16, -18, -18, -16, -34, -49,
+        -22, -7, 5, 15, 15, 5, -7, -22,
+        -14, 3, 13, 21, 21, 13, 3, -14,
+        -15, 2, 21, 23, 23, 21, 2, -15,
+        -2, 25, 28, 26, 26, 28, 25, -2,
+        12, 31, 34, 18, 18, 34, 31, 12,
+        0, 21, 27, 17, 17, 27, 21, 0,
+        -45, -15, -1, -14, -14, -1, -15, -45
     };
 
 
@@ -204,12 +202,12 @@ namespace Eval {
 
                 bool is_isolated = (our_pawns & adj_files) == 0;
                 if (is_isolated) {
-                    e.mg[color] -= 15;
-                    e.eg[color] -= 25;
+                    e.mg[color] -= 7;
+                    e.eg[color] -= 15;
                 }
                 if (our_pawns & file_mask & ~((1ULL << sq) | ((1ULL << sq) - 1))) {
-                    e.mg[color] -= 10;
-                    e.eg[color] -= 15;
+                    e.mg[color] -= 4;
+                    e.eg[color] -= 11;
                 }
 
                 // Connected / Phalanx / Protected pawns
@@ -220,12 +218,12 @@ namespace Eval {
                     (((sq_bb << 7) & ~FileH) | ((sq_bb << 9) & ~FileA));
                 bool protected_pawn = (our_pawns & pawn_supporters) != 0;
                 if (phalanx) {
-                    e.mg[color] += 5 + r * 2;
-                    e.eg[color] += 6 + r * 2;
+                    e.mg[color] += 2 + r * 2;
+                    e.eg[color] += -2;
                 }
                 if (protected_pawn) {
-                    e.mg[color] += 6 + r * 2;
-                    e.eg[color] += 8 + r * 2;
+                    e.mg[color] += 5 + r * 3;
+                    e.eg[color] += 5 - r;
                 }
 
                 U64 front = get_front_span(color, static_cast<Square>(sq));
@@ -240,8 +238,8 @@ namespace Eval {
                         ((sq / 8 <= 0) ? ~0ULL : ~((1ULL << ((sq / 8) * 8)) - 1));
                     bool no_support = (our_pawns & adj_files & behind_or_equal) == 0;
                     if (stop_attacked && no_support) {
-                        e.mg[color] -= 12;
-                        e.eg[color] -= 20;
+                        e.mg[color] -= 9;
+                        e.eg[color] -= 15;
                     }
                 }
             }
@@ -325,8 +323,8 @@ namespace Eval {
         }
 
         // Bishop pair bonus
-        if (popcount(board.pieces[W_BISHOP]) >= 2) { mg[WHITE] += 40; eg[WHITE] += 50; }
-        if (popcount(board.pieces[B_BISHOP]) >= 2) { mg[BLACK] += 40; eg[BLACK] += 50; }
+        if (popcount(board.pieces[W_BISHOP]) >= 2) { mg[WHITE] += 35; eg[WHITE] += 50; }
+        if (popcount(board.pieces[B_BISHOP]) >= 2) { mg[BLACK] += 35; eg[BLACK] += 50; }
 
         for (int c = WHITE; c <= BLACK; ++c) {
             Color color = static_cast<Color>(c);
@@ -348,8 +346,8 @@ namespace Eval {
                             int r = (color == WHITE) ? (sq / 8) : 7 - (sq / 8);
                             
                             // Use reasonable arrays/multipliers instead of quadratic explosions
-                            const int passed_bonus_mg[8] = {0, 5, 10, 20, 30, 45, 60, 0};
-                            const int passed_bonus_eg[8] = {0, 10, 20, 35, 55, 80, 120, 0};
+                            const int passed_bonus_mg[8] = {0, 2, 5, 15, 30, 45, 58, 0};
+                            const int passed_bonus_eg[8] = {0, 4, 16, 40, 64, 85, 116, 0};
                             
                             int bonus_mg = passed_bonus_mg[r];
                             int bonus_eg = passed_bonus_eg[r];
@@ -368,8 +366,8 @@ namespace Eval {
                             int opp_dist = chebyshev(sq, opp_king);
 
                             // Bonus for our king being close, penalty for enemy king being close
-                            bonus_eg += (8 - our_dist) * 2;
-                            bonus_eg -= (8 - opp_dist) * 5;
+                            bonus_eg += (8 - our_dist) * 8;
+                            bonus_eg -= (8 - opp_dist) * 12;
                             bonus_eg = std::max(0, bonus_eg);
 
                             // 2. Rule of the Square
@@ -402,12 +400,12 @@ namespace Eval {
                         if ((our_pawns & file_mask) == 0) {
                             if ((opp_pawns & file_mask) == 0) {
                                 // Open file
-                                mob_mg[color] += 45;
-                                mob_eg[color] += 25;
+                                mob_mg[color] += 40;
+                                mob_eg[color] += 14;
                             } else {
                                 // Semi-open file
-                                mob_mg[color] += 20;
-                                mob_eg[color] += 10;
+                                mob_mg[color] += 19;
+                                mob_eg[color] += 18;
                             }
                         } else {
                             // Rook behind own passed pawn bonus
@@ -415,7 +413,7 @@ namespace Eval {
                             U64 front = get_front_span(color, static_cast<Square>(p_sq));
                             if ((opp_pawns & front) == 0) {
                                 if ((color == WHITE && sq < p_sq) || (color == BLACK && sq > p_sq)) {
-                                    mob_eg[color] += 30;
+                                    mob_eg[color] += 31;
                                 }
                             }
                         }
@@ -425,7 +423,7 @@ namespace Eval {
                         if (opp_passed_on_file) {
                             int ep_sq = lsb(opp_passed_on_file);
                             if ((color == WHITE && sq > ep_sq) || (color == BLACK && sq < ep_sq)) {
-                                mob_eg[color] += 25;
+                                mob_eg[color] += 28;
                             }
                         }
 
@@ -433,13 +431,13 @@ namespace Eval {
                         // or enemy pawns are still stuck on that rank
                         bool on_seventh = (color == WHITE) ? (sq / 8 == 6) : (sq / 8 == 1);
                         if (on_seventh) {
-                            int bonus_mg = 10, bonus_eg = 15;
+                            int bonus_mg = 3, bonus_eg = 5;
                             int opp_king_sq = (color == WHITE) ? b_king_sq : w_king_sq;
                             int back_rank = (color == WHITE) ? 7 : 0;
                             U64 seventh_rank_mask = (color == WHITE) ? Rank7 : Rank2;
                             if ((opp_king_sq / 8 == back_rank) || (opp_pawns & seventh_rank_mask)) {
-                                bonus_mg += 8;
-                                bonus_eg += 10;
+                                bonus_mg += 3;
+                                bonus_eg += 4;
                             }
                             mob_mg[color] += bonus_mg;
                             mob_eg[color] += bonus_eg;
@@ -473,8 +471,8 @@ namespace Eval {
                                 bool can_be_challenged = (opp_pawns & adjacent_front_span) != 0;
 
                                 if ((our_pawns & pawn_defenders) && !can_be_challenged) {
-                                    mob_mg[color] += 30;
-                                    mob_eg[color] += 20;
+                                    mob_mg[color] += 29;
+                                    mob_eg[color] += 15;
                                 }
                             }
                         }
@@ -485,7 +483,7 @@ namespace Eval {
                         bool has_castled = (color == WHITE) ? (sq == G1 || sq == C1 || sq == B1) : (sq == G8 || sq == C8 || sq == B8);
                         uint8_t c_mask = (color == WHITE) ? (WK | WQ) : (BK | BQ);
                         if (has_castled) {
-                            mg[color] += 15;
+                            mg[color] += 10;
                         } else if (board.castle_rights & c_mask) {
                             mg[color] += 10;
                         }
@@ -502,7 +500,7 @@ namespace Eval {
                         int ks_penalty = 0;
 
                         if (r >= 3) {
-                            ks_penalty += (r - 2) * 35; // Exposed king on 4th+ rank in middlegame
+                            ks_penalty += (r - 2) * 30; // Exposed king on 4th+ rank in middlegame
                         }
 
                         U64 file_mask = FileA << (sq % 8);
@@ -524,32 +522,32 @@ namespace Eval {
 
                         if (r <= 2) {
                             if ((our_pawns & file_mask) == 0) {
-                                ks_penalty += 55;
+                                ks_penalty += 44;
                             } else {
                                 int shield_count = std::min(3, popcount(our_pawns & zone_files & shield_ranks));
-                                const int shield_penalties[4] = { 35, 18, 5, 0 };
+                                const int shield_penalties[4] = { 35, 19, 12, 0 };
                                 ks_penalty += shield_penalties[shield_count];
                             }
 
-                            if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0) ks_penalty += 25;
-                            if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0) ks_penalty += 25;
+                            if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0) ks_penalty += 14;
+                            if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0) ks_penalty += 14;
 
                             // Enemy pawn storm toward our king zone
                             U64 storm_pawns = opp_pawns & zone_files;
                             while (storm_pawns) {
                                 int psq = pop_lsb(storm_pawns);
                                 int pr = (opp == WHITE) ? (psq / 8) : (7 - psq / 8);
-                                if (pr == 3) ks_penalty += 6;
-                                else if (pr == 4) ks_penalty += 14;
-                                else if (pr == 5) ks_penalty += 25;
+                                if (pr == 3) ks_penalty += 4;
+                                else if (pr == 4) ks_penalty += 10;
+                                else if (pr == 5) ks_penalty += 21;
                             }
                         }
 
                         // Enemy rook/queen on semi-open or open files near king
                         U64 enemy_heavy = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK] | board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
-                        if ((our_pawns & file_mask) == 0 && (enemy_heavy & file_mask)) ks_penalty += 45;
-                        if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0 && (enemy_heavy & (file_mask >> 1))) ks_penalty += 25;
-                        if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0 && (enemy_heavy & (file_mask << 1))) ks_penalty += 25;
+                        if ((our_pawns & file_mask) == 0 && (enemy_heavy & file_mask)) ks_penalty += 44;
+                        if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0 && (enemy_heavy & (file_mask >> 1))) ks_penalty += 15;
+                        if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0 && (enemy_heavy & (file_mask << 1))) ks_penalty += 15;
 
                         // King Danger from enemy pieces attacking king ring
                         U64 king_ring = Bitboards::KingAttacks[sq];
@@ -583,7 +581,7 @@ namespace Eval {
                             int danger = danger_table[std::min(14, attack_units)];
                             if (num_attackers == 1) danger /= 2;
                             if (!has_opp_queen) danger /= 2;
-                            ks_penalty += danger;
+                            ks_penalty += (danger * 90) / 100;
                         }
 
                         ks_mg[color] -= std::min(ks_penalty, 280);
@@ -596,8 +594,8 @@ namespace Eval {
             U64 pawn_threats = enemy_pawn_attacks[color] & opp_minors_majors;
             if (pawn_threats) {
                 int cnt = popcount(pawn_threats);
-                mob_mg[color] += cnt * 18;
-                mob_eg[color] += cnt * 14;
+                mob_mg[color] += cnt * 31;
+                mob_eg[color] += cnt * 22;
             }
 
             // Connected rooks: same rank/file with no blockers between them
@@ -606,8 +604,8 @@ namespace Eval {
             while (remaining_rooks) {
                 int r1 = pop_lsb(remaining_rooks);
                 if (Magic::get_rook_attacks(static_cast<Square>(r1), board.occ()) & remaining_rooks) {
-                    mob_mg[color] += 8;
-                    mob_eg[color] += 8;
+                    mob_mg[color] += 7;
+                    mob_eg[color] += 10;
                 }
             }
         }
@@ -618,15 +616,15 @@ namespace Eval {
         eg[BLACK] += pawn_eg[BLACK] + mob_eg[BLACK] + ks_eg[BLACK];
 
         // Smooth undevelopment penalty (tapered automatically via mgScore)
-        if (board.piece_on(B1) == W_KNIGHT) { mg[WHITE] -= 15; }
-        if (board.piece_on(G1) == W_KNIGHT) { mg[WHITE] -= 15; }
-        if (board.piece_on(C1) == W_BISHOP) { mg[WHITE] -= 15; }
-        if (board.piece_on(F1) == W_BISHOP) { mg[WHITE] -= 15; }
+        if (board.piece_on(B1) == W_KNIGHT) { mg[WHITE] -= 6; }
+        if (board.piece_on(G1) == W_KNIGHT) { mg[WHITE] -= 6; }
+        if (board.piece_on(C1) == W_BISHOP) { mg[WHITE] -= 6; }
+        if (board.piece_on(F1) == W_BISHOP) { mg[WHITE] -= 6; }
 
-        if (board.piece_on(B8) == B_KNIGHT) { mg[BLACK] -= 15; }
-        if (board.piece_on(G8) == B_KNIGHT) { mg[BLACK] -= 15; }
-        if (board.piece_on(C8) == B_BISHOP) { mg[BLACK] -= 15; }
-        if (board.piece_on(F8) == B_BISHOP) { mg[BLACK] -= 15; }
+        if (board.piece_on(B8) == B_KNIGHT) { mg[BLACK] -= 6; }
+        if (board.piece_on(G8) == B_KNIGHT) { mg[BLACK] -= 6; }
+        if (board.piece_on(C8) == B_BISHOP) { mg[BLACK] -= 6; }
+        if (board.piece_on(F8) == B_BISHOP) { mg[BLACK] -= 6; }
 
         int mgScore = mg[WHITE] - mg[BLACK];
         int egScore = eg[WHITE] - eg[BLACK];
@@ -715,8 +713,8 @@ namespace Eval {
         int result = (board.side_to_move == WHITE) ? score : -score;
 
         // Tempo bonus: small reward for the side to move, tapered like everything else
-        const int TEMPO_BONUS_MG = 16;
-        const int TEMPO_BONUS_EG = 4;
+        const int TEMPO_BONUS_MG = 25;
+        const int TEMPO_BONUS_EG = 15;
         result += (TEMPO_BONUS_MG * mgPhase + TEMPO_BONUS_EG * egPhase) / 24;
 
         return result;
