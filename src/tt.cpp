@@ -167,8 +167,10 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
             uint8_t new_flag_age = (current_age << 2) | (e_flag_age & 3);
             int16_t new_eval = (clamped_eval != TT_NO_EVAL) ? clamped_eval : e_eval;
             U64 new_data = pack_data(e_score, new_eval, new_move, e_depth, new_flag_age);
-            slot.data.store(new_data, std::memory_order_relaxed);
-            slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+            if (new_data != matched_data) {
+                slot.data.store(new_data, std::memory_order_relaxed);
+                slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+            }
             return;
         }
         if (e_depth == clamped_depth && (e_flag_age & 3) == TT_EXACT && flag != TT_EXACT) {
@@ -184,8 +186,10 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
         int16_t new_eval = (clamped_eval != TT_NO_EVAL) ? clamped_eval : e_eval;
         uint8_t new_flag_age = (current_age << 2) | (flag & 3);
         U64 new_data = pack_data(static_cast<int16_t>(score), new_eval, new_move, static_cast<int8_t>(clamped_depth), new_flag_age);
-        slot.data.store(new_data, std::memory_order_relaxed);
-        slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+        if (new_data != matched_data) {
+            slot.data.store(new_data, std::memory_order_relaxed);
+            slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+        }
         return;
     }
 

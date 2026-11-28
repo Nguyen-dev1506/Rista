@@ -257,6 +257,40 @@ namespace Eval {
     }
 
     int evaluate(const Board& board, PawnEntry* pawn_table) {
+        if (std::popcount(board.occ()) <= 4) {
+            int num_pieces = popcount(board.pieces[W_KNIGHT]) + popcount(board.pieces[W_BISHOP]) + 
+                             popcount(board.pieces[W_ROOK]) + popcount(board.pieces[W_QUEEN]) +
+                             popcount(board.pieces[B_KNIGHT]) + popcount(board.pieces[B_BISHOP]) + 
+                             popcount(board.pieces[B_ROOK]) + popcount(board.pieces[B_QUEEN]) +
+                             popcount(board.pieces[W_PAWN]) + popcount(board.pieces[B_PAWN]);
+            
+            if (num_pieces == 0) return 0; // KvK
+            if (num_pieces == 1 && (popcount(board.pieces[W_KNIGHT]) == 1 || popcount(board.pieces[B_KNIGHT]) == 1 || 
+                                    popcount(board.pieces[W_BISHOP]) == 1 || popcount(board.pieces[B_BISHOP]) == 1)) {
+                return 0; // KvKN or KvKB
+            }
+            if (num_pieces == 2 && popcount(board.pieces[W_PAWN]) == 0 && popcount(board.pieces[B_PAWN]) == 0) {
+                if (popcount(board.pieces[W_KNIGHT]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) return 0;
+                if (popcount(board.pieces[B_KNIGHT]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) return 0;
+                // Same-colored KBvKB or KBBvK with no pawns is insufficient mating material
+                if (popcount(board.pieces[W_BISHOP]) == 1 && popcount(board.pieces[B_BISHOP]) == 1) {
+                    int wb = lsb(board.pieces[W_BISHOP]);
+                    int bb = lsb(board.pieces[B_BISHOP]);
+                    if (((wb / 8 + wb % 8) & 1) == ((bb / 8 + bb % 8) & 1)) return 0;
+                }
+                if (popcount(board.pieces[W_BISHOP]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) {
+                    U64 bbs = board.pieces[W_BISHOP];
+                    int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
+                    if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
+                }
+                if (popcount(board.pieces[B_BISHOP]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) {
+                    U64 bbs = board.pieces[B_BISHOP];
+                    int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
+                    if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
+                }
+            }
+        }
+
         if (NNUE::is_enabled()) {
             board.ensure_accumulator();
             return NNUE::evaluate(board, board.accum_history[board.state_ply]);
@@ -265,42 +299,6 @@ namespace Eval {
         int mg[2] = {board.mg_val[WHITE], board.mg_val[BLACK]};
         int eg[2] = {board.eg_val[WHITE], board.eg_val[BLACK]};
         int gamePhase = board.game_phase;
-
-        int num_pieces = popcount(board.pieces[W_KNIGHT]) + popcount(board.pieces[W_BISHOP]) + 
-                         popcount(board.pieces[W_ROOK]) + popcount(board.pieces[W_QUEEN]) +
-                         popcount(board.pieces[B_KNIGHT]) + popcount(board.pieces[B_BISHOP]) + 
-                         popcount(board.pieces[B_ROOK]) + popcount(board.pieces[B_QUEEN]) +
-                         popcount(board.pieces[W_PAWN]) + popcount(board.pieces[B_PAWN]);
-        
-        if (num_pieces == 0) return 0; // KvK
-        if (num_pieces == 1 && (popcount(board.pieces[W_KNIGHT]) == 1 || popcount(board.pieces[B_KNIGHT]) == 1 || 
-                                popcount(board.pieces[W_BISHOP]) == 1 || popcount(board.pieces[B_BISHOP]) == 1)) {
-            return 0; // KvKN or KvKB
-        }
-        // FIX: KNN vs K la HOA -- hai Ma khong the ep mate mot Vua tran.
-        // Truoc day Rista cham the co nay +181cp, nen no se doi ve KNNvK va
-        // tuong minh dang thang, roi hoa theo luat 50 nuoc. Do duoc bang bo
-        // test "thieu luc mate".
-        if (num_pieces == 2 && popcount(board.pieces[W_PAWN]) == 0 && popcount(board.pieces[B_PAWN]) == 0) {
-            if (popcount(board.pieces[W_KNIGHT]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) return 0;
-            if (popcount(board.pieces[B_KNIGHT]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) return 0;
-            // Same-colored KBvKB or KBBvK with no pawns is insufficient mating material
-            if (popcount(board.pieces[W_BISHOP]) == 1 && popcount(board.pieces[B_BISHOP]) == 1) {
-                int wb = lsb(board.pieces[W_BISHOP]);
-                int bb = lsb(board.pieces[B_BISHOP]);
-                if (((wb / 8 + wb % 8) & 1) == ((bb / 8 + bb % 8) & 1)) return 0;
-            }
-            if (popcount(board.pieces[W_BISHOP]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) {
-                U64 bbs = board.pieces[W_BISHOP];
-                int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
-                if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
-            }
-            if (popcount(board.pieces[B_BISHOP]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) {
-                U64 bbs = board.pieces[B_BISHOP];
-                int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
-                if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
-            }
-        }
 
         int w_king_sq = lsb(board.pieces[W_KING]);
         int b_king_sq = lsb(board.pieces[B_KING]);

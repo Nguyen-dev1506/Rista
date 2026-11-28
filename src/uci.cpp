@@ -9,6 +9,7 @@
 #include <sstream>
 #include <thread>
 #include <filesystem>
+#include <functional>
 #include "book.h"
 #include "eval.h"
 extern "C" {
@@ -288,7 +289,7 @@ namespace UCI {
                     search_thread.join();
                 }
                 Search::time_over = false;
-                search_thread = std::thread(Search::start_search, board, depth, time, soft_time,
+                search_thread = std::thread(Search::start_search, std::cref(board), depth, time, soft_time,
                                             num_threads, nodes_limit, saw_infinite);
             } else if (token == "stop") {
                 Search::time_over = true;
@@ -316,5 +317,6 @@ namespace UCI {
                 break;
             }
         }
+        Search::shutdown();
     }
 }

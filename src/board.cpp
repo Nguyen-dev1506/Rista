@@ -1,4 +1,5 @@
 #include "board.h"
+#include <algorithm>
 #include <bit>
 #include "magic.h"
 #include "eval.h" // for PieceValueMG/EG, mg_table/eg_table, get_sq -- see add_piece_value below
@@ -54,12 +55,19 @@ void Board::remove_piece_value(Piece p, Square sq) {
 void Board::compute_hash() {
     hash_key = 0;
     pawn_key = 0;
+    non_pawn_key[WHITE] = 0;
+    non_pawn_key[BLACK] = 0;
     for (int p = 0; p < 12; p++) {
         U64 bb = pieces[p];
         while (bb) {
             int sq = pop_lsb(bb);
-            hash_key ^= Zobrist::piece_keys[p][sq];
-            if (p == W_PAWN || p == B_PAWN) pawn_key ^= Zobrist::piece_keys[p][sq];
+            U64 k = Zobrist::piece_keys[p][sq];
+            hash_key ^= k;
+            if (p == W_PAWN || p == B_PAWN) {
+                pawn_key ^= k;
+            } else {
+                non_pawn_key[piece_color(static_cast<Piece>(p))] ^= k;
+            }
         }
     }
     if (side_to_move == BLACK) hash_key ^= Zobrist::side_key;
@@ -234,6 +242,43 @@ void Board::ensure_accumulator() const {
     }
 }
 
+void Board::copy_from(const Board& src) {
+    pieces = src.pieces;
+    colors[0] = src.colors[0];
+    colors[1] = src.colors[1];
+    colors[2] = src.colors[2];
+    mailbox = src.mailbox;
+    side_to_move = src.side_to_move;
+    en_passant = src.en_passant;
+    castle_rights = src.castle_rights;
+    half_moves = src.half_moves;
+    full_moves = src.full_moves;
+    hash_key = src.hash_key;
+    pawn_key = src.pawn_key;
+    non_pawn_key[0] = src.non_pawn_key[0];
+    non_pawn_key[1] = src.non_pawn_key[1];
+    mg_val[0] = src.mg_val[0];
+    mg_val[1] = src.mg_val[1];
+    eg_val[0] = src.eg_val[0];
+    eg_val[1] = src.eg_val[1];
+    game_phase = src.game_phase;
+    state_ply = src.state_ply;
+
+    size_t needed = static_cast<size_t>(src.state_ply + 130);
+    if (state_history.size() < needed) state_history.resize(needed);
+    if (accum_history.size() < needed) accum_history.resize(needed);
+    if (dirty_history.size() < needed) dirty_history.resize(needed);
+
+    if (src.state_ply > 0) {
+        std::copy_n(src.state_history.data(), src.state_ply, state_history.data());
+    }
+    if (src.accum_history[src.state_ply].gen == NNUE::current_generation()) {
+        accum_history[src.state_ply] = src.accum_history[src.state_ply];
+    } else {
+        accum_history[src.state_ply].gen = 0;
+    }
+}
+
 bool Board::is_attacked(Square sq, Color attacker) const {
     if (attacker == WHITE) {
         if (Bitboards::PawnAttacks[BLACK][sq] & pieces[W_PAWN]) return true;
@@ -279,6 +324,7 @@ void Board::make_move(Move m) {
     }
     int hist_idx = state_ply;
     state_history[hist_idx] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
+                                {non_pawn_key[WHITE], non_pawn_key[BLACK]},
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE};
     accum_history[hist_idx + 1].gen = 0;
@@ -312,6 +358,7 @@ void Board::make_move(Move m) {
     clear_bit(colors[BOTH], from);
     update_hash_piece(p, from);
     if (piece_type(p) == PAWN) pawn_key ^= Zobrist::piece_keys[p][from];
+    else non_pawn_key[us] ^= Zobrist::piece_keys[p][from];
     remove_piece_value(p, from);
     mailbox[from] = EMPTY_PIECE;
     dp.sub[dp.num_sub++] = {static_cast<uint8_t>(p), static_cast<uint8_t>(from)};
@@ -323,6 +370,7 @@ void Board::make_move(Move m) {
         clear_bit(colors[BOTH], to);
         update_hash_piece(captured, to);
         if (piece_type(captured) == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
+        else non_pawn_key[them] ^= Zobrist::piece_keys[captured][to];
         remove_piece_value(captured, to);
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(captured), static_cast<uint8_t>(to)};
     }
@@ -355,6 +403,7 @@ void Board::make_move(Move m) {
     set_bit(colors[BOTH], to);
     update_hash_piece(place_piece, to);
     if (piece_type(place_piece) == PAWN) pawn_key ^= Zobrist::piece_keys[place_piece][to];
+    else non_pawn_key[us] ^= Zobrist::piece_keys[place_piece][to];
     add_piece_value(place_piece, to);
     mailbox[to] = place_piece;
     dp.add[dp.num_add++] = {static_cast<uint8_t>(place_piece), static_cast<uint8_t>(to)};
@@ -367,6 +416,7 @@ void Board::make_move(Move m) {
         clear_bit(pieces[r], r_from); clear_bit(colors[us], r_from); clear_bit(colors[BOTH], r_from);
         set_bit(pieces[r], r_to); set_bit(colors[us], r_to); set_bit(colors[BOTH], r_to);
         update_hash_piece(r, r_from); update_hash_piece(r, r_to);
+        non_pawn_key[us] ^= Zobrist::piece_keys[r][r_from] ^ Zobrist::piece_keys[r][r_to];
         remove_piece_value(r, r_from); add_piece_value(r, r_to);
         mailbox[r_from] = EMPTY_PIECE; mailbox[r_to] = r;
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_from)};
@@ -378,6 +428,7 @@ void Board::make_move(Move m) {
         clear_bit(pieces[r], r_from); clear_bit(colors[us], r_from); clear_bit(colors[BOTH], r_from);
         set_bit(pieces[r], r_to); set_bit(colors[us], r_to); set_bit(colors[BOTH], r_to);
         update_hash_piece(r, r_from); update_hash_piece(r, r_to);
+        non_pawn_key[us] ^= Zobrist::piece_keys[r][r_from] ^ Zobrist::piece_keys[r][r_to];
         remove_piece_value(r, r_from); add_piece_value(r, r_to);
         mailbox[r_from] = EMPTY_PIECE; mailbox[r_to] = r;
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_from)};
@@ -495,6 +546,8 @@ void Board::unmake_move(Move m) {
     half_moves = state.half_moves;
     hash_key = state.hash;
     pawn_key = state.pawn_hash;
+    non_pawn_key[WHITE] = state.non_pawn_hash[WHITE];
+    non_pawn_key[BLACK] = state.non_pawn_hash[BLACK];
     mg_val[WHITE] = state.mg_val[WHITE]; mg_val[BLACK] = state.mg_val[BLACK];
     eg_val[WHITE] = state.eg_val[WHITE]; eg_val[BLACK] = state.eg_val[BLACK];
     game_phase = state.game_phase;
@@ -511,6 +564,7 @@ void Board::make_null_move() {
         dirty_history.resize(new_sz);
     }
     state_history[state_ply] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
+                                {non_pawn_key[WHITE], non_pawn_key[BLACK]},
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE};
     accum_history[state_ply + 1].gen = 0;

@@ -41,6 +41,7 @@ public:
     // B_PAWN). Lets eval() cache pawn-structure-only terms in a small pawn
     // hash table keyed by this instead of recomputing them every call.
     U64 pawn_key;
+    U64 non_pawn_key[2];
 
     // Incremental material+PST running totals (White, Black) and game
     // phase, maintained by make_move (see add_piece_value/remove_piece_value
@@ -66,6 +67,7 @@ public:
         int half_moves;
         U64 hash;
         U64 pawn_hash;
+        U64 non_pawn_hash[2];
         int mg_val[2];
         int eg_val[2];
         int game_phase;
@@ -78,6 +80,7 @@ public:
     int state_ply;
 
     void ensure_accumulator() const;
+    void copy_from(const Board& src);
     
     void compute_hash();
     void update_hash_piece(Piece p, Square sq);
