@@ -257,8 +257,9 @@ namespace Eval {
     }
 
     int evaluate(const Board& board, PawnEntry* pawn_table) {
-        if (NNUE::is_loaded()) {
-            return NNUE::evaluate(board, board.accum);
+        if (NNUE::is_enabled()) {
+            board.ensure_accumulator();
+            return NNUE::evaluate(board, board.accum_history[board.state_ply]);
         }
 
         int mg[2] = {board.mg_val[WHITE], board.mg_val[BLACK]};
@@ -503,51 +504,84 @@ namespace Eval {
                             ks_penalty += (r - 2) * 30; // Exposed king on 4th+ rank in middlegame
                         }
 
-                        U64 file_mask = FileA << (sq % 8);
-                        U64 adj_files = 0;
-                        if ((sq % 8) > 0) adj_files |= (file_mask >> 1);
-                        if ((sq % 8) < 7) adj_files |= (file_mask << 1);
-                        U64 zone_files = file_mask | adj_files;
+                        int kf = sq % 8;
+                        int shelter_start = (kf <= 2) ? 0 : ((kf >= 5) ? 5 : (kf - 1));
+                        U64 shelter_zone = (FileA << shelter_start) | (FileA << (shelter_start + 1)) | (FileA << (shelter_start + 2));
 
-                        // Shield ranks: 1 and 2 ranks directly ahead of the king
-                        int king_rank = sq / 8;
-                        U64 shield_ranks = 0;
-                        if (color == WHITE) {
-                            if (king_rank + 1 <= 7) shield_ranks |= (Rank1 << ((king_rank + 1) * 8));
-                            if (king_rank + 2 <= 7) shield_ranks |= (Rank1 << ((king_rank + 2) * 8));
-                        } else {
-                            if (king_rank - 1 >= 0) shield_ranks |= (Rank1 << ((king_rank - 1) * 8));
-                            if (king_rank - 2 >= 0) shield_ranks |= (Rank1 << ((king_rank - 2) * 8));
-                        }
+                        int wk_file = w_king_sq % 8;
+                        int bk_file = b_king_sq % 8;
+                        bool opposite_castling = (wk_file <= 3 && bk_file >= 5) || (wk_file >= 5 && bk_file <= 3);
+
+                        int missing_shield = 0;
+                        int open_shield_files = 0;
 
                         if (r <= 2) {
-                            if ((our_pawns & file_mask) == 0) {
-                                ks_penalty += 44;
-                            } else {
-                                int shield_count = std::min(3, popcount(our_pawns & zone_files & shield_ranks));
-                                const int shield_penalties[4] = { 35, 19, 12, 0 };
-                                ks_penalty += shield_penalties[shield_count];
+                            // Mask out pawns strictly behind the king rank
+                            U64 ahead_mask = (color == WHITE) ? (~0ULL << (r * 8)) : (~0ULL >> (r * 8));
+
+                            // Per-file pawn shield evaluation across the 3-file king shelter
+                            for (int f = shelter_start; f <= shelter_start + 2; ++f) {
+                                U64 f_mask = FileA << f;
+                                U64 our_f_pawns = our_pawns & f_mask & ahead_mask;
+                                bool is_king_file = (f == kf);
+
+                                if (our_f_pawns) {
+                                    int p_sq = (color == WHITE) ? lsb(our_f_pawns) : (63 - std::countl_zero(our_f_pawns));
+                                    int pr = (color == WHITE) ? (p_sq / 8) : (7 - p_sq / 8);
+                                    if (pr == 1) {
+                                        // Intact shield pawn on home rank 2
+                                    } else if (pr == 2) {
+                                        ks_penalty += (r == 2) ? 6 : 2;
+                                    } else if (pr == 3) {
+                                        ks_penalty += is_king_file ? 16 : 10;
+                                    } else {
+                                        missing_shield++;
+                                        ks_penalty += is_king_file ? 36 : 16;
+                                        if ((opp_pawns & f_mask) == 0) {
+                                            open_shield_files++;
+                                            ks_penalty += is_king_file ? 8 : 5;
+                                        }
+                                    }
+                                } else {
+                                    missing_shield++;
+                                    ks_penalty += is_king_file ? ((our_pawns & f_mask) ? 36 : 38) : 16;
+                                    if ((opp_pawns & f_mask) == 0) {
+                                        open_shield_files++;
+                                        ks_penalty += is_king_file ? 8 : 5;
+                                    }
+                                }
                             }
 
-                            if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0) ks_penalty += 14;
-                            if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0) ks_penalty += 14;
-
-                            // Enemy pawn storm toward our king zone
-                            U64 storm_pawns = opp_pawns & zone_files;
+                            // Enemy pawn storm toward our king shelter
+                            int storm_penalty = 0;
+                            U64 storm_pawns = opp_pawns & shelter_zone;
                             while (storm_pawns) {
                                 int psq = pop_lsb(storm_pawns);
                                 int pr = (opp == WHITE) ? (psq / 8) : (7 - psq / 8);
-                                if (pr == 3) ks_penalty += 4;
-                                else if (pr == 4) ks_penalty += 10;
-                                else if (pr == 5) ks_penalty += 21;
+                                if (pr == 3) storm_penalty += 4;
+                                else if (pr == 4) storm_penalty += 10;
+                                else if (pr == 5) storm_penalty += 21;
+                                else if (pr == 6) storm_penalty += 28;
                             }
+                            if (opposite_castling) {
+                                storm_penalty = (storm_penalty * 3) / 2;
+                            }
+                            ks_penalty += storm_penalty;
                         }
 
-                        // Enemy rook/queen on semi-open or open files near king
+                        // Enemy rook/queen on semi-open or open files in king shelter
                         U64 enemy_heavy = board.pieces[(color == WHITE) ? B_ROOK : W_ROOK] | board.pieces[(color == WHITE) ? B_QUEEN : W_QUEEN];
-                        if ((our_pawns & file_mask) == 0 && (enemy_heavy & file_mask)) ks_penalty += 44;
-                        if ((sq % 8) > 0 && (our_pawns & (file_mask >> 1)) == 0 && (enemy_heavy & (file_mask >> 1))) ks_penalty += 15;
-                        if ((sq % 8) < 7 && (our_pawns & (file_mask << 1)) == 0 && (enemy_heavy & (file_mask << 1))) ks_penalty += 15;
+                        int heavy_file_penalty = 0;
+                        for (int f = shelter_start; f <= shelter_start + 2; ++f) {
+                            U64 f_mask = FileA << f;
+                            if ((our_pawns & f_mask) == 0 && (enemy_heavy & f_mask)) {
+                                heavy_file_penalty += (f == kf) ? 44 : 15;
+                            }
+                        }
+                        if (opposite_castling) {
+                            heavy_file_penalty = (heavy_file_penalty * 5) / 4;
+                        }
+                        ks_penalty += heavy_file_penalty;
 
                         // King Danger from enemy pieces attacking king ring
                         U64 king_ring = Bitboards::KingAttacks[sq];
@@ -577,6 +611,12 @@ namespace Eval {
                         }
 
                         if (num_attackers >= 1 && attack_units > 0) {
+                            if (r <= 2 && (missing_shield >= 2 || open_shield_files >= 1)) {
+                                attack_units += std::min(2, (missing_shield >= 2 ? 1 : 0) + open_shield_files);
+                                if (opposite_castling && num_attackers >= 2) {
+                                    attack_units += 1;
+                                }
+                            }
                             const int danger_table[15] = {0, 4, 10, 18, 30, 46, 66, 90, 118, 150, 186, 226, 270, 315, 360};
                             int danger = danger_table[std::min(14, attack_units)];
                             if (num_attackers == 1) danger /= 2;
@@ -584,7 +624,7 @@ namespace Eval {
                             ks_penalty += (danger * 90) / 100;
                         }
 
-                        ks_mg[color] -= std::min(ks_penalty, 280);
+                        ks_mg[color] -= std::min(ks_penalty, 300);
                     }
                 }
             }

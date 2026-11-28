@@ -47,12 +47,11 @@ namespace UCI {
         }
         std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
         
-        std::filesystem::path nnue_path = exe_dir / "nets" / "rista_compact_latest_2.nnue";
-        // NOTE: NNUE inference bugs are fixed (see nnue.cpp), but the current
-        // 40-epoch net itself is still under-trained (weak piece-safety/
-        // positional judgement). Falling back to HCE (eval.cpp) until a
-        // better-trained net is available -- re-enable once that net is ready.
-        // NNUE::init(nnue_path.string());
+        std::filesystem::path nnue_path = exe_dir / "rista_256.nnue";
+        if (!NNUE::init(nnue_path.string())) {
+            NNUE::init("rista_256.nnue");
+        }
+        NNUE::set_enabled(NNUE::is_loaded());
         
         std::filesystem::path book_path = exe_dir / "books" / "book_small.bin";
         Book::init(book_path.string());
@@ -82,7 +81,8 @@ namespace UCI {
                 std::cout << "option name NonPVCheckExt type check default true" << std::endl;
                 std::cout << "option name ImprovingBonus type check default true" << std::endl;
                 std::cout << "option name SingularExt type check default true" << std::endl;
-                std::cout << "option name EvalFile type string default nets/rista_compact_latest_2.nnue" << std::endl;
+                std::cout << "option name Use NNUE type check default " << (NNUE::is_loaded() ? "true" : "false") << std::endl;
+                std::cout << "option name EvalFile type string default rista_256.nnue" << std::endl;
                 std::cout << "option name SyzygyPath type string default <empty>" << std::endl;
                 std::cout << "uciok" << std::endl;
             } else if (token == "isready") {
@@ -142,9 +142,15 @@ namespace UCI {
                     Search::improving_bonus_on = (value == "true");
                 } else if (name == "SingularExt") {
                     Search::singular_ext_on = (value == "true");
+                } else if (name == "Use NNUE") {
+                    NNUE::set_enabled(value == "true");
                 } else if (name == "EvalFile") {
-                    if (!value.empty()) {
-                        // NNUE::init(value); // temporarily disabled, see loop() note above
+                    if (!value.empty() && value != "<empty>") {
+                        if (search_thread.joinable()) {
+                            Search::time_over = true;
+                            search_thread.join();
+                        }
+                        NNUE::init(value);
                     }
                 } else if (name == "SyzygyPath") {
                     if (search_thread.joinable()) {

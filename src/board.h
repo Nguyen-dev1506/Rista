@@ -73,10 +73,11 @@ public:
     };
     
     std::vector<State> state_history;
-    std::vector<NNUE::Accumulator> accum_history;
+    mutable std::vector<NNUE::Accumulator> accum_history;
+    std::vector<NNUE::DirtyPiece> dirty_history;
     int state_ply;
-    
-    NNUE::Accumulator accum;
+
+    void ensure_accumulator() const;
     
     void compute_hash();
     void update_hash_piece(Piece p, Square sq);

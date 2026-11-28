@@ -20,6 +20,8 @@ static inline bool ep_is_capturable(Color side, U64 pawns_bb, Square ep_sq) {
 
 Board::Board() {
     state_history.resize(1024);
+    accum_history.resize(1024);
+    dirty_history.resize(1024);
     set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
 }
 
@@ -207,8 +209,29 @@ bool Board::set_fen(const std::string& fen) {
     game_phase = new_phase;
 
     compute_hash();
-    if (NNUE::is_loaded()) NNUE::refresh_accumulator(*this, accum);
+    if (accum_history.size() < state_history.size()) {
+        accum_history.resize(state_history.size());
+        dirty_history.resize(state_history.size());
+    }
+    accum_history[0].gen = 0;
     return true;
+}
+
+void Board::ensure_accumulator() const {
+    uint32_t gen = NNUE::current_generation();
+    if (accum_history[state_ply].gen == gen) return;
+
+    int p = state_ply;
+    while (p > 0 && accum_history[p].gen != gen) {
+        --p;
+    }
+    if (accum_history[p].gen != gen) {
+        NNUE::refresh_accumulator(*this, accum_history[state_ply]);
+        return;
+    }
+    for (int i = p + 1; i <= state_ply; ++i) {
+        NNUE::apply_dirty(accum_history[i - 1], accum_history[i], dirty_history[i]);
+    }
 }
 
 bool Board::is_attacked(Square sq, Color attacker) const {
@@ -248,20 +271,20 @@ void Board::make_move(Move m) {
     // search.cpp's is_draw() (real out-of-bounds vector access). Grow
     // instead: this only reallocates O(log n) times over the vector's
     // lifetime (doubling), so it doesn't cost anything on the hot path.
-    if (state_ply >= (int)state_history.size()) {
-        state_history.resize(state_history.size() * 2);
+    if (state_ply + 1 >= (int)state_history.size()) {
+        size_t new_sz = state_history.size() * 2;
+        state_history.resize(new_sz);
+        accum_history.resize(new_sz);
+        dirty_history.resize(new_sz);
     }
     int hist_idx = state_ply;
     state_history[hist_idx] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE};
-    bool nnue_on = NNUE::is_loaded();
-    if (nnue_on) {
-        if (state_ply >= (int)accum_history.size()) {
-            accum_history.resize(state_history.size());
-        }
-        accum_history[hist_idx] = accum;
-    }
+    accum_history[hist_idx + 1].gen = 0;
+    NNUE::DirtyPiece& dp = dirty_history[hist_idx + 1];
+    dp.num_add = 0;
+    dp.num_sub = 0;
     
     Square from = m.from();
     Square to = m.to();
@@ -271,13 +294,6 @@ void Board::make_move(Move m) {
     Piece captured = piece_on(to);
     Color us = side_to_move;
     Color them = (us == WHITE) ? BLACK : WHITE;
-
-    bool king_moved = (piece_type(p) == KING);
-    Square w_ksq = NO_SQ, b_ksq = NO_SQ;
-    if (nnue_on) {
-        w_ksq = static_cast<Square>(std::countr_zero(pieces[W_KING]));
-        b_ksq = static_cast<Square>(std::countr_zero(pieces[B_KING]));
-    }
 
     // Precompute (before any piece mutation) whether the existing en-passant
     // square could actually be captured by "us" -- matches the same
@@ -298,7 +314,7 @@ void Board::make_move(Move m) {
     if (piece_type(p) == PAWN) pawn_key ^= Zobrist::piece_keys[p][from];
     remove_piece_value(p, from);
     mailbox[from] = EMPTY_PIECE;
-    if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, from, p, false);
+    dp.sub[dp.num_sub++] = {static_cast<uint8_t>(p), static_cast<uint8_t>(from)};
 
     // Handle capture
     if (captured != EMPTY_PIECE && flags != EP_CAPTURE) {
@@ -308,7 +324,7 @@ void Board::make_move(Move m) {
         update_hash_piece(captured, to);
         if (piece_type(captured) == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
         remove_piece_value(captured, to);
-        if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, to, captured, false);
+        dp.sub[dp.num_sub++] = {static_cast<uint8_t>(captured), static_cast<uint8_t>(to)};
     }
 
     // En-passant capture
@@ -322,7 +338,7 @@ void Board::make_move(Move m) {
         pawn_key ^= Zobrist::piece_keys[cap_p][cap_sq]; // cap_p is always a pawn
         remove_piece_value(cap_p, cap_sq);
         mailbox[cap_sq] = EMPTY_PIECE;
-        if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, cap_sq, cap_p, false);
+        dp.sub[dp.num_sub++] = {static_cast<uint8_t>(cap_p), static_cast<uint8_t>(cap_sq)};
     }
 
     // Handle Promotion
@@ -341,7 +357,7 @@ void Board::make_move(Move m) {
     if (piece_type(place_piece) == PAWN) pawn_key ^= Zobrist::piece_keys[place_piece][to];
     add_piece_value(place_piece, to);
     mailbox[to] = place_piece;
-    if (nnue_on && !king_moved) NNUE::update_accumulator_piece(accum, w_ksq, b_ksq, to, place_piece, true);
+    dp.add[dp.num_add++] = {static_cast<uint8_t>(place_piece), static_cast<uint8_t>(to)};
 
     // Castling
     if (flags == KING_CASTLE) {
@@ -353,6 +369,8 @@ void Board::make_move(Move m) {
         update_hash_piece(r, r_from); update_hash_piece(r, r_to);
         remove_piece_value(r, r_from); add_piece_value(r, r_to);
         mailbox[r_from] = EMPTY_PIECE; mailbox[r_to] = r;
+        dp.sub[dp.num_sub++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_from)};
+        dp.add[dp.num_add++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_to)};
     } else if (flags == QUEEN_CASTLE) {
         Square r_from = (us == WHITE) ? A1 : A8;
         Square r_to = (us == WHITE) ? D1 : D8;
@@ -362,6 +380,8 @@ void Board::make_move(Move m) {
         update_hash_piece(r, r_from); update_hash_piece(r, r_to);
         remove_piece_value(r, r_from); add_piece_value(r, r_to);
         mailbox[r_from] = EMPTY_PIECE; mailbox[r_to] = r;
+        dp.sub[dp.num_sub++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_from)};
+        dp.add[dp.num_add++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_to)};
     }
     
     // Update hash for ep and castle
@@ -400,10 +420,6 @@ void Board::make_move(Move m) {
     
     if (us == BLACK) full_moves++;
     state_ply++;
-
-    if (nnue_on && king_moved) {
-        NNUE::refresh_accumulator(*this, accum);
-    }
 }
 
 void Board::unmake_move(Move m) {
@@ -482,19 +498,24 @@ void Board::unmake_move(Move m) {
     mg_val[WHITE] = state.mg_val[WHITE]; mg_val[BLACK] = state.mg_val[BLACK];
     eg_val[WHITE] = state.eg_val[WHITE]; eg_val[BLACK] = state.eg_val[BLACK];
     game_phase = state.game_phase;
-    if (NNUE::is_loaded()) accum = accum_history[state_ply];
 
     side_to_move = us;
     if (us == BLACK) full_moves--;
 }
 
 void Board::make_null_move() {
-    if (state_ply >= (int)state_history.size()) {
-        state_history.resize(state_history.size() * 2);
+    if (state_ply + 1 >= (int)state_history.size()) {
+        size_t new_sz = state_history.size() * 2;
+        state_history.resize(new_sz);
+        accum_history.resize(new_sz);
+        dirty_history.resize(new_sz);
     }
     state_history[state_ply] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE};
+    accum_history[state_ply + 1].gen = 0;
+    dirty_history[state_ply + 1].num_add = 0;
+    dirty_history[state_ply + 1].num_sub = 0;
     if (en_passant != NO_SQ) {
         U64 ep_pawns = pieces[(side_to_move == WHITE) ? W_PAWN : B_PAWN];
         if (ep_is_capturable(side_to_move, ep_pawns, en_passant)) {
