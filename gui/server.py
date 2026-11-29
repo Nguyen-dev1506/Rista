@@ -169,13 +169,21 @@ class MatchManager:
         self.turn_start_time = None
 
         engine_defs = {
+            "rista_phase3": {
+                "name": "Rista 3.8 Phase 3 (Mới nhất)",
+                "path": os.path.join(ROOT_DIR, "rista.exe")
+            },
             "rista_unified": {
-                "name": "Rista 3.7 Unified",
-                "path": os.path.join(ROOT_DIR, "Rista_3.7_Masterpiece_HCE.exe") if os.path.exists(os.path.join(ROOT_DIR, "Rista_3.7_Masterpiece_HCE.exe")) else os.path.join(ROOT_DIR, "rista.exe")
+                "name": "Rista 3.8 Phase 1 (Mới)",
+                "path": os.path.join(ROOT_DIR, "rista_3.8_phase1.exe")
             },
             "rista": {
-                "name": "Rista 3.7",
-                "path": os.path.join(ROOT_DIR, "rista.exe")
+                "name": "Rista 3.8 Phase 1 (Mới)",
+                "path": os.path.join(ROOT_DIR, "rista_3.8_phase1.exe")
+            },
+            "rista_38_old": {
+                "name": "Rista 3.8 Gốc (Cũ)",
+                "path": r"d:\Program apps of By\Backups\Rista_3.8_TinhHoa_Backup_2026-11-25\rista_3.8.exe"
             },
             "rista_32": {
                 "name": "Rista 3.2 (Trophy)",

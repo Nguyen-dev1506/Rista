@@ -28,6 +28,59 @@ namespace NNUE {
         return color_offset + static_cast<int>(pt) * 64 + sq_p;
     }
 
+    bool init_memory(const void* data, std::size_t size, const char* label) {
+        if (!data || size < RAW_NET_BYTES) {
+            std::cout << "info string NNUE: data too small (" << size << " bytes, expected >= "
+                      << RAW_NET_BYTES << ")" << std::endl;
+            return false;
+        }
+
+        const char* ptr = static_cast<const char*>(data);
+        std::memcpy(l0w, ptr, sizeof(l0w));
+        ptr += sizeof(l0w);
+        std::memcpy(l0b, ptr, sizeof(l0b));
+        ptr += sizeof(l0b);
+        std::memcpy(l1w, ptr, sizeof(l1w));
+        ptr += sizeof(l1w);
+        std::memcpy(l1b, ptr, sizeof(l1b));
+
+        g_loaded = true;
+        g_generation++;
+        std::cout << "info string NNUE loaded: " << label
+                  << " (768->" << HIDDEN_SIZE << "x2->" << NUM_BUCKETS << " SCReLU)" << std::endl;
+        return true;
+    }
+
+#ifdef EMBED_NNUE
+    extern "C" {
+        extern const unsigned char g_embedded_nnue_start[];
+        extern const unsigned char g_embedded_nnue_end[];
+    }
+    __asm__(
+#ifdef _WIN32
+        ".section .rdata,\"dr\"\n"
+#else
+        ".section .rodata\n"
+#endif
+        ".balign 64\n"
+        ".globl g_embedded_nnue_start\n"
+        "g_embedded_nnue_start:\n"
+        ".incbin \"rista_512_b8.nnue\"\n"
+        ".globl g_embedded_nnue_end\n"
+        "g_embedded_nnue_end:\n"
+        ".text\n"
+    );
+
+    bool init_embedded() {
+        std::size_t size = static_cast<std::size_t>(g_embedded_nnue_end - g_embedded_nnue_start);
+        return init_memory(g_embedded_nnue_start, size, "<embedded rista_512_b8.nnue>");
+    }
+#else
+    bool init_embedded() {
+        return false;
+    }
+#endif
+
     bool init(const std::string& filename) {
         std::ifstream file(filename, std::ios::binary | std::ios::ate);
         if (!file) {

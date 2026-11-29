@@ -49,8 +49,8 @@ namespace UCI {
         std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
         
         std::filesystem::path nnue_path = exe_dir / "rista_512_b8.nnue";
-        if (!NNUE::init(nnue_path.string())) {
-            NNUE::init("rista_512_b8.nnue");
+        if (!NNUE::init(nnue_path.string()) && !NNUE::init("rista_512_b8.nnue")) {
+            NNUE::init_embedded();
         }
         NNUE::set_enabled(NNUE::is_loaded());
         
@@ -73,7 +73,7 @@ namespace UCI {
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 3.8" << std::endl;
+                std::cout << "id name Rista 3.9" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";

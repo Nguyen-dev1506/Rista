@@ -34,6 +34,8 @@ namespace NNUE {
     };
 
     bool init(const std::string& filename);
+    bool init_memory(const void* data, std::size_t size, const char* label = "<memory>");
+    bool init_embedded();
     bool is_loaded();
     bool is_enabled();
     void set_enabled(bool enabled);

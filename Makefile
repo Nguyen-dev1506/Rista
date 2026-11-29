@@ -1,5 +1,8 @@
 CXX = g++
 CXXFLAGS = -O3 -Wall -Wextra -std=c++20 -march=native -pthread -Isrc
+ifeq ($(EMBED_NNUE),1)
+CXXFLAGS += -DEMBED_NNUE
+endif
 
 SRCS_CPP = $(wildcard src/*.cpp)
 SRCS_FATHOM = src/fathom/tbprobe.cpp
