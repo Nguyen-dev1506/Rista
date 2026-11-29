@@ -2,6 +2,7 @@
 #include "board.h"
 #include "types.h"
 #include <immintrin.h>
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <fstream>
@@ -15,11 +16,11 @@ namespace NNUE {
 
     alignas(64) static int16_t l0w[INPUT_SIZE * HIDDEN_SIZE];
     alignas(64) static int16_t l0b[HIDDEN_SIZE];
-    alignas(64) static int16_t l1w[HIDDEN_SIZE * 2];
-    static int16_t l1b = 0;
+    alignas(64) static int16_t l1w[NUM_BUCKETS * HIDDEN_SIZE * 2];
+    alignas(64) static int16_t l1b[NUM_BUCKETS] = {};
 
     static constexpr std::size_t RAW_NET_BYTES =
-        sizeof(l0w) + sizeof(l0b) + sizeof(l1w) + sizeof(l1b); // 394754 bytes
+        sizeof(l0w) + sizeof(l0b) + sizeof(l1w) + sizeof(l1b); // 803856 bytes
 
     static inline int feature_idx(Color perspective, Color pc, PieceType pt, Square sq) {
         int color_offset = (pc == perspective) ? 0 : 384;
@@ -45,7 +46,7 @@ namespace NNUE {
         if (!file.read(reinterpret_cast<char*>(l0w), sizeof(l0w)) ||
             !file.read(reinterpret_cast<char*>(l0b), sizeof(l0b)) ||
             !file.read(reinterpret_cast<char*>(l1w), sizeof(l1w)) ||
-            !file.read(reinterpret_cast<char*>(&l1b), sizeof(l1b))) {
+            !file.read(reinterpret_cast<char*>(l1b), sizeof(l1b))) {
             std::cout << "info string NNUE: failed to read weights from " << filename << std::endl;
             return false;
         }
@@ -53,7 +54,7 @@ namespace NNUE {
         g_loaded = true;
         g_generation++;
         std::cout << "info string NNUE loaded: " << filename
-                  << " (768->" << HIDDEN_SIZE << "x2->1 SCReLU)" << std::endl;
+                  << " (768->" << HIDDEN_SIZE << "x2->" << NUM_BUCKETS << " SCReLU)" << std::endl;
         return true;
     }
 
@@ -182,6 +183,10 @@ namespace NNUE {
     int evaluate(const Board& board, const Accumulator& accum) {
         if (!g_loaded) return 0;
 
+        int piece_count = std::popcount(board.occ());
+        int bucket = std::clamp((piece_count - 2) / 4, 0, NUM_BUCKETS - 1);
+        const int16_t* bucket_l1w = &l1w[static_cast<std::size_t>(bucket) * (2 * HIDDEN_SIZE)];
+
         const int16_t* stm = (board.side_to_move == WHITE) ? accum.w : accum.b;
         const int16_t* ntm = (board.side_to_move == WHITE) ? accum.b : accum.w;
 
@@ -192,7 +197,7 @@ namespace NNUE {
         for (int i = 0; i < HIDDEN_SIZE; i += 16) {
             __m256i a  = _mm256_load_si256(reinterpret_cast<const __m256i*>(stm + i));
             a          = _mm256_max_epi16(zero, _mm256_min_epi16(a, qa));
-            __m256i w  = _mm256_load_si256(reinterpret_cast<const __m256i*>(l1w + i));
+            __m256i w  = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + i));
             __m256i aw = _mm256_mullo_epi16(a, w);
             sum_vec    = _mm256_add_epi32(sum_vec, _mm256_madd_epi16(aw, a));
         }
@@ -200,7 +205,7 @@ namespace NNUE {
         for (int i = 0; i < HIDDEN_SIZE; i += 16) {
             __m256i a  = _mm256_load_si256(reinterpret_cast<const __m256i*>(ntm + i));
             a          = _mm256_max_epi16(zero, _mm256_min_epi16(a, qa));
-            __m256i w  = _mm256_load_si256(reinterpret_cast<const __m256i*>(l1w + HIDDEN_SIZE + i));
+            __m256i w  = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + HIDDEN_SIZE + i));
             __m256i aw = _mm256_mullo_epi16(a, w);
             sum_vec    = _mm256_add_epi32(sum_vec, _mm256_madd_epi16(aw, a));
         }
@@ -212,7 +217,7 @@ namespace NNUE {
         s = _mm_hadd_epi32(s, s);
         int32_t sum = _mm_cvtsi128_si32(s);
 
-        int32_t eval = ((sum / QA + static_cast<int32_t>(l1b)) * EVAL_SCALE) / (QA * QB);
+        int32_t eval = ((sum / QA + static_cast<int32_t>(l1b[bucket])) * EVAL_SCALE) / (QA * QB);
         return static_cast<int>(eval);
     }
 

@@ -48,9 +48,9 @@ namespace UCI {
         }
         std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
         
-        std::filesystem::path nnue_path = exe_dir / "rista_256.nnue";
+        std::filesystem::path nnue_path = exe_dir / "rista_512_b8.nnue";
         if (!NNUE::init(nnue_path.string())) {
-            NNUE::init("rista_256.nnue");
+            NNUE::init("rista_512_b8.nnue");
         }
         NNUE::set_enabled(NNUE::is_loaded());
         
@@ -83,7 +83,7 @@ namespace UCI {
                 std::cout << "option name ImprovingBonus type check default true" << std::endl;
                 std::cout << "option name SingularExt type check default true" << std::endl;
                 std::cout << "option name Use NNUE type check default " << (NNUE::is_loaded() ? "true" : "false") << std::endl;
-                std::cout << "option name EvalFile type string default rista_256.nnue" << std::endl;
+                std::cout << "option name EvalFile type string default rista_512_b8.nnue" << std::endl;
                 std::cout << "option name SyzygyPath type string default <empty>" << std::endl;
                 std::cout << "uciok" << std::endl;
             } else if (token == "isready") {

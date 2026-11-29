@@ -9,7 +9,8 @@ class Board;
 
 namespace NNUE {
     constexpr int INPUT_SIZE  = 768;
-    constexpr int HIDDEN_SIZE = 256;
+    constexpr int HIDDEN_SIZE = 512;
+    constexpr int NUM_BUCKETS = 8;
 
     constexpr int QA         = 255;
     constexpr int QB         = 64;
