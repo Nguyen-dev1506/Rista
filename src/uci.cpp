@@ -261,8 +261,10 @@ namespace UCI {
                 if (!saw_limit && !saw_infinite) depth = 8;
                 if (depth <= 0) depth = 8;
                 if (has_nodes && nodes_limit <= 0) nodes_limit = 1;
+                int soft_time = time;
                 if (has_movetime) {
                     if (time <= 0) time = 1;
+                    soft_time = time;
                 } else if (!saw_infinite) {
                     bool has_clock = (board.side_to_move == WHITE) ? has_wtime : has_btime;
                     int my_time = (board.side_to_move == WHITE) ? wtime : btime;
@@ -270,19 +272,17 @@ namespace UCI {
                     if (has_clock) {
                         if (my_time <= 0) {
                             time = 1;
+                            soft_time = 1;
                         } else {
-                            int moves_left = (movestogo > 0) ? movestogo : 30;
-                            time = my_time / moves_left + (my_inc * 3 / 4);
+                            int moves_left = (movestogo > 0) ? movestogo : 28;
+                            int base_time = my_time / moves_left + (my_inc * 7 / 10);
                             int reserve = std::max(50, my_time / 20) + move_overhead;
                             if (my_time <= 200) reserve = my_time / 4 + move_overhead;
-                            time = std::min(time, my_time - reserve);
-                            if (time < 1) time = 1;
+                            int available = std::max(1, my_time - reserve);
+                            soft_time = std::clamp(base_time, 1, available);
+                            time = std::clamp(base_time * 3, 1, available);
                         }
                     }
-                }
-                int soft_time = time;
-                if (!has_movetime && time > 0) {
-                    soft_time = std::max(1, time / 3); // 1:3 soft:hard ratio, allowing instability/score-drop extension
                 }
                 if (search_thread.joinable()) {
                     Search::time_over = true;
