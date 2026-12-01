@@ -276,10 +276,9 @@ namespace UCI {
                         } else {
                             int moves_left = (movestogo > 0) ? movestogo : 28;
                             int base_time = my_time / moves_left + (my_inc * 7 / 10);
-                            int reserve = std::max(50, my_time / 20) + move_overhead;
-                            if (my_time <= 200) reserve = my_time / 4 + move_overhead;
+                            int reserve = std::max(100, my_time / 10) + move_overhead;
                             int available = std::max(1, my_time - reserve);
-                            soft_time = std::clamp(base_time, 1, available);
+                            soft_time = std::clamp(base_time, 1, std::max(1, available / 2));
                             time = std::clamp(base_time * 3, 1, available);
                         }
                     }
