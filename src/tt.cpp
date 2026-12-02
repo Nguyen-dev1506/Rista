@@ -163,6 +163,9 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
         unpack_data(matched_data, e_score, e_eval, e_move, e_depth, e_flag_age);
 
         if (e_depth > clamped_depth) {
+            if (clamped_depth == 0) {
+                return;
+            }
             uint16_t new_move = (best_move != 0) ? best_move : e_move;
             uint8_t new_flag_age = (current_age << 2) | (e_flag_age & 3);
             int16_t new_eval = (clamped_eval != TT_NO_EVAL) ? clamped_eval : e_eval;
@@ -174,8 +177,10 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
             return;
         }
         if (e_depth == clamped_depth && (e_flag_age & 3) == TT_EXACT && flag != TT_EXACT) {
-            if (best_move != 0 && e_move == 0) {
-                U64 new_data = pack_data(e_score, e_eval, best_move, e_depth, e_flag_age);
+            uint16_t new_move = (best_move != 0 && e_move == 0) ? best_move : e_move;
+            uint8_t new_flag_age = (current_age << 2) | TT_EXACT;
+            U64 new_data = pack_data(e_score, e_eval, new_move, e_depth, new_flag_age);
+            if (new_data != matched_data) {
                 slot.data.store(new_data, std::memory_order_relaxed);
                 slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
             }
