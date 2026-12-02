@@ -169,33 +169,53 @@ class MatchManager:
         self.turn_start_time = None
 
         engine_defs = {
-            "rista_phase3": {
-                "name": "Rista 3.8 Phase 3 (Mới nhất)",
-                "path": os.path.join(ROOT_DIR, "rista.exe")
+            "rista_39": {
+                "name": "Rista 3.9 (~3525 Elo)",
+                "path": os.path.join(ROOT_DIR, "release", "rista-3.9-win-x64-avx2.exe")
             },
-            "rista_unified": {
-                "name": "Rista 3.8 Phase 1 (Mới)",
-                "path": os.path.join(ROOT_DIR, "rista_3.8_phase1.exe")
+            "carp_301": {
+                "name": "Carp 3.0.1 (~3525 Elo)",
+                "path": os.path.join(ROOT_DIR, "tools", "carp-3.0.1-v3.exe")
             },
-            "rista": {
-                "name": "Rista 3.8 Phase 1 (Mới)",
-                "path": os.path.join(ROOT_DIR, "rista_3.8_phase1.exe")
+            "bitfox_300": {
+                "name": "Bitfox 3.0.0 (~3500 Elo)",
+                "path": os.path.join(ROOT_DIR, "tools", "bitfox3", "bitfox-3.0.0-windows-x86_64", "bitfox-avx2.exe")
+            },
+            "berserk_6": {
+                "name": "Berserk 6 (~3440 Elo)",
+                "path": os.path.join(ROOT_DIR, "tools", "berserk-6-x64-avx2.exe")
+            },
+            "weiss_20": {
+                "name": "Weiss 2.0 (~3240 Elo)",
+                "path": os.path.join(ROOT_DIR, "tools", "weiss2", "weiss-pext.exe")
+            },
+            "laser_17": {
+                "name": "Laser 1.7 (~3160 Elo)",
+                "path": os.path.join(ROOT_DIR, "tools", "Laser-1_7-BMI2.exe")
+            },
+            "gull_3": {
+                "name": "Gull 3 (~3100 Elo)",
+                "path": r"D:\Program apps of By\Gull3\Gull 3\Gull 3 x64 BMI2.exe"
+            },
+            "stockfish_10": {
+                "name": "Stockfish 1.0 (~2900 Elo)",
+                "path": os.path.join(ROOT_DIR, "tools", "stockfish-1.0.exe")
             },
             "rista_38_old": {
-                "name": "Rista 3.8 Gốc (Cũ)",
+                "name": "Rista 3.8 HCE (~2890 Elo)",
                 "path": r"d:\Program apps of By\Backups\Rista_3.8_TinhHoa_Backup_2026-11-25\rista_3.8.exe"
             },
             "rista_32": {
-                "name": "Rista 3.2 (Trophy)",
+                "name": "Rista 3.2 (~2800 Elo)",
                 "path": r"D:\Program apps of By\Projects\Games_and_Engines\chess engine backup 3.2\rista.exe"
             },
             "fruit": {
-                "name": "Fruit 2.1",
+                "name": "Fruit 2.1 (~2780 Elo)",
                 "path": os.path.join(ROOT_DIR, "fruit.exe")
             }
         }
 
-        w_def = engine_defs.get(white_engine_type, engine_defs["rista_unified"])
+        w_def = engine_defs.get(white_engine_type, engine_defs["rista_39"])
         b_def = engine_defs.get(black_engine_type, engine_defs["fruit"])
 
         self.white_name = w_def["name"]
