@@ -41,6 +41,5 @@ make clean && make EMBED_NNUE=1
 
 - [Bullet](https://github.com/jw1912/bullet) for NNUE training (`tools/colab_bullet_train_v2.py`)
 - [linrock/bullet-training-data](https://huggingface.co/datasets/linrock/bullet-training-data) & Leela Chess Zero (Lc0) for the NNUE training dataset
-- [Stockfish Team](https://github.com/official-stockfish/Stockfish) for `nnue-pytorch`, modern NNUE research, and inspiration
 - [Fathom](https://github.com/jdart1/Fathom) for Syzygy tablebase probing
-- The Chess Programming Wiki and open-source chess engine community
+- The Chess Programming Wiki, [Stockfish](https://github.com/official-stockfish/Stockfish), and the open-source chess engine community for inspiration and modern search/NNUE concepts
