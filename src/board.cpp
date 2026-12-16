@@ -1,6 +1,7 @@
 #include "board.h"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include "magic.h"
 #include "eval.h" // for PieceValueMG/EG, mg_table/eg_table, get_sq -- see add_piece_value below
 #include <iostream>
@@ -234,24 +235,43 @@ bool Board::set_fen(const std::string& fen) {
         accum_history.resize(state_history.size());
         dirty_history.resize(state_history.size());
     }
-    accum_history[0].gen = 0;
+    accum_history[0].gen[WHITE] = 0;
+    accum_history[0].gen[BLACK] = 0;
+    for (auto& side : finny_table.entries) {
+        for (auto& entry : side) {
+            entry.gen = 0;
+        }
+    }
     return true;
 }
 
 void Board::ensure_accumulator() const {
     uint32_t gen = NNUE::current_generation();
-    if (accum_history[state_ply].gen == gen) return;
+    NNUE::Accumulator& cur = accum_history[state_ply];
+    if (cur.gen[WHITE] == gen && cur.gen[BLACK] == gen) return;
 
-    int p = state_ply;
-    while (p > 0 && accum_history[p].gen != gen) {
-        --p;
-    }
-    if (accum_history[p].gen != gen) {
-        NNUE::refresh_accumulator(*this, accum_history[state_ply]);
-        return;
-    }
-    for (int i = p + 1; i <= state_ply; ++i) {
-        NNUE::apply_dirty(accum_history[i - 1], accum_history[i], dirty_history[i]);
+    for (int c = 0; c < 2; ++c) {
+        Color perspective = static_cast<Color>(c);
+        if (cur.gen[c] == gen) continue;
+
+        int p = state_ply;
+        bool need_refresh = false;
+        while (p > 0 && accum_history[p].gen[c] != gen) {
+            if (dirty_history[p].refresh[c]) {
+                need_refresh = true;
+                break;
+            }
+            --p;
+        }
+
+        if (need_refresh || accum_history[p].gen[c] != gen) {
+            NNUE::refresh_perspective(*this, perspective, finny_table, cur);
+        } else {
+            Square ksq = static_cast<Square>(std::countr_zero(pieces[(perspective == WHITE) ? W_KING : B_KING]));
+            for (int i = p + 1; i <= state_ply; ++i) {
+                NNUE::apply_dirty_perspective(perspective, ksq, accum_history[i - 1], accum_history[i], dirty_history[i]);
+            }
+        }
     }
 }
 
@@ -286,12 +306,29 @@ void Board::copy_from(const Board& src) {
         std::copy_n(src.state_history.data(), src.state_ply, state_history.data());
     }
     for (int i = 0; i < src.state_ply; ++i) {
-        accum_history[i].gen = 0;
+        accum_history[i].gen[WHITE] = 0;
+        accum_history[i].gen[BLACK] = 0;
     }
-    if (src.accum_history[src.state_ply].gen == NNUE::current_generation()) {
-        accum_history[src.state_ply] = src.accum_history[src.state_ply];
-    } else {
-        accum_history[src.state_ply].gen = 0;
+    for (auto& side : finny_table.entries) {
+        for (auto& entry : side) {
+            entry.gen = 0;
+        }
+    }
+    uint32_t gen = NNUE::current_generation();
+    for (int c = 0; c < 2; ++c) {
+        if (src.accum_history[src.state_ply].gen[c] == gen) {
+            std::memcpy(
+                (c == WHITE) ? accum_history[src.state_ply].w : accum_history[src.state_ply].b,
+                (c == WHITE) ? src.accum_history[src.state_ply].w : src.accum_history[src.state_ply].b,
+                NNUE::HIDDEN_SIZE * sizeof(int16_t)
+            );
+            accum_history[src.state_ply].gen[c] = gen;
+        } else {
+            accum_history[src.state_ply].gen[c] = 0;
+            if (src.state_ply > 0) {
+                dirty_history[src.state_ply].refresh[c] = true;
+            }
+        }
     }
 }
 
@@ -343,7 +380,8 @@ void Board::make_move(Move m) {
                                 {non_pawn_key[WHITE], non_pawn_key[BLACK]},
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE};
-    accum_history[hist_idx + 1].gen = 0;
+    accum_history[hist_idx + 1].gen[WHITE] = 0;
+    accum_history[hist_idx + 1].gen[BLACK] = 0;
     NNUE::DirtyPiece& dp = dirty_history[hist_idx + 1];
     dp.num_add = 0;
     dp.num_sub = 0;
@@ -356,6 +394,14 @@ void Board::make_move(Move m) {
     Piece captured = piece_on(to);
     Color us = side_to_move;
     Color them = (us == WHITE) ? BLACK : WHITE;
+
+    if (piece_type(p) == KING) {
+        dp.refresh[us] = (NNUE::king_bucket_hm(us, from) != NNUE::king_bucket_hm(us, to));
+        dp.refresh[them] = false;
+    } else {
+        dp.refresh[WHITE] = false;
+        dp.refresh[BLACK] = false;
+    }
 
     // Precompute (before any piece mutation) whether the existing en-passant
     // square could actually be captured by "us" -- matches the same
@@ -584,9 +630,12 @@ void Board::make_null_move() {
                                 {non_pawn_key[WHITE], non_pawn_key[BLACK]},
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, EMPTY_PIECE};
-    accum_history[state_ply + 1].gen = 0;
+    accum_history[state_ply + 1].gen[WHITE] = 0;
+    accum_history[state_ply + 1].gen[BLACK] = 0;
     dirty_history[state_ply + 1].num_add = 0;
     dirty_history[state_ply + 1].num_sub = 0;
+    dirty_history[state_ply + 1].refresh[WHITE] = false;
+    dirty_history[state_ply + 1].refresh[BLACK] = false;
     if (en_passant != NO_SQ) {
         U64 ep_pawns = pieces[(side_to_move == WHITE) ? W_PAWN : B_PAWN];
         if (ep_is_capturable(side_to_move, ep_pawns, en_passant)) {

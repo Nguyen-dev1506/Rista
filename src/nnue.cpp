@@ -15,18 +15,19 @@ namespace NNUE {
     static bool     g_use_nnue   = true;
     static uint32_t g_generation = 1;
 
-    alignas(64) static int16_t l0w[INPUT_SIZE * HIDDEN_SIZE];
+    alignas(64) static int16_t l0w[FEATURE_SIZE * HIDDEN_SIZE];
     alignas(64) static int16_t l0b[HIDDEN_SIZE];
     alignas(64) static int16_t l1w[NUM_BUCKETS * HIDDEN_SIZE * 2];
     alignas(64) static int16_t l1b[NUM_BUCKETS] = {};
 
     static constexpr std::size_t RAW_NET_BYTES =
-        sizeof(l0w) + sizeof(l0b) + sizeof(l1w) + sizeof(l1b); // 803856 bytes
+        sizeof(l0w) + sizeof(l0b) + sizeof(l1w) + sizeof(l1b); // 6,308,880 bytes
 
-    static inline int feature_idx(Color perspective, Color pc, PieceType pt, Square sq) {
+    static inline int feature_idx(Color perspective, int bucket, int hm,
+                                  Color pc, PieceType pt, Square sq) {
         int color_offset = (pc == perspective) ? 0 : 384;
-        int sq_p = (perspective == WHITE) ? static_cast<int>(sq) : (static_cast<int>(sq) ^ 56);
-        return color_offset + static_cast<int>(pt) * 64 + sq_p;
+        int sq_p = ((perspective == WHITE) ? static_cast<int>(sq) : (static_cast<int>(sq) ^ 56)) ^ hm;
+        return bucket * INPUT_SIZE + color_offset + static_cast<int>(pt) * 64 + sq_p;
     }
 
     static bool load_from_buffer(const char* ptr, const char* label) {
@@ -50,7 +51,8 @@ namespace NNUE {
         g_loaded = true;
         g_generation++;
         std::cout << "info string NNUE loaded: " << label
-                  << " (768->" << HIDDEN_SIZE << "x2->" << NUM_BUCKETS << " SCReLU)" << std::endl;
+                  << " (768*" << NUM_INPUT_BUCKETS << "->" << HIDDEN_SIZE
+                  << "x2->" << NUM_BUCKETS << " SCReLU)" << std::endl;
         return true;
     }
 
@@ -78,7 +80,7 @@ namespace NNUE {
         ".balign 64\n"
         ".globl g_embedded_nnue_start\n"
         "g_embedded_nnue_start:\n"
-        ".incbin \"rista_512_b8.nnue\"\n"
+        ".incbin \"rista_512_k8_b8.nnue\"\n"
         ".globl g_embedded_nnue_end\n"
         "g_embedded_nnue_end:\n"
         ".text\n"
@@ -86,7 +88,7 @@ namespace NNUE {
 
     bool init_embedded() {
         std::size_t size = static_cast<std::size_t>(g_embedded_nnue_end - g_embedded_nnue_start);
-        return init_memory(g_embedded_nnue_start, size, "<embedded rista_512_b8.nnue>");
+        return init_memory(g_embedded_nnue_start, size, "<embedded rista_512_k8_b8.nnue>");
     }
 #else
     bool init_embedded() {
@@ -132,8 +134,29 @@ namespace NNUE {
         }
     }
 
+    static inline void sub_feature(int16_t* acc, const int16_t* weights) {
+        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+            __m256i a = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + i));
+            __m256i w = _mm256_load_si256(reinterpret_cast<const __m256i*>(weights + i));
+            _mm256_store_si256(reinterpret_cast<__m256i*>(acc + i), _mm256_sub_epi16(a, w));
+        }
+    }
+
     void refresh_accumulator(const Board& board, Accumulator& accum) {
         if (!g_loaded) return;
+
+        U64 wk_bb = board.pieces[W_KING];
+        U64 bk_bb = board.pieces[B_KING];
+        if (!wk_bb || !bk_bb) return;
+
+        Square w_ksq = static_cast<Square>(std::countr_zero(wk_bb));
+        Square b_ksq = static_cast<Square>(std::countr_zero(bk_bb));
+        uint8_t w_bh = king_bucket_hm(WHITE, w_ksq);
+        uint8_t b_bh = king_bucket_hm(BLACK, b_ksq);
+        int w_bucket = w_bh >> 1;
+        int w_hm     = (w_bh & 1) ? 7 : 0;
+        int b_bucket = b_bh >> 1;
+        int b_hm     = (b_bh & 1) ? 7 : 0;
 
         const int16_t* w_ptrs[64];
         const int16_t* b_ptrs[64];
@@ -148,8 +171,8 @@ namespace NNUE {
                     Square sq = static_cast<Square>(std::countr_zero(bb));
                     bb &= bb - 1;
 
-                    int iw = feature_idx(WHITE, col, ptype, sq);
-                    int ib = feature_idx(BLACK, col, ptype, sq);
+                    int iw = feature_idx(WHITE, w_bucket, w_hm, col, ptype, sq);
+                    int ib = feature_idx(BLACK, b_bucket, b_hm, col, ptype, sq);
                     w_ptrs[n_feat] = &l0w[static_cast<std::size_t>(iw) * HIDDEN_SIZE];
                     b_ptrs[n_feat] = &l0w[static_cast<std::size_t>(ib) * HIDDEN_SIZE];
                     n_feat++;
@@ -177,7 +200,58 @@ namespace NNUE {
             _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i), vb0);
             _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i + 16), vb1);
         }
-        accum.gen = g_generation;
+        accum.gen[WHITE] = g_generation;
+        accum.gen[BLACK] = g_generation;
+    }
+
+    void refresh_perspective(const Board& board, Color perspective, FinnyTable& finny, Accumulator& accum) {
+        if (!g_loaded) return;
+
+        U64 kbb = board.pieces[(perspective == WHITE) ? W_KING : B_KING];
+        if (!kbb) return;
+        Square ksq = static_cast<Square>(std::countr_zero(kbb));
+        uint8_t bh = king_bucket_hm(perspective, ksq);
+        int bucket = bh >> 1;
+        int hm = (bh & 1) ? 7 : 0;
+
+        FinnyEntry& entry = finny.entries[perspective][bh];
+        if (entry.gen != g_generation) {
+            std::memcpy(entry.accum, l0b, HIDDEN_SIZE * sizeof(int16_t));
+            std::memset(entry.pieces, 0, sizeof(entry.pieces));
+            entry.gen = g_generation;
+        }
+
+        for (int p = 0; p < 12; ++p) {
+            U64 old_bb = entry.pieces[p];
+            U64 new_bb = board.pieces[p];
+            U64 diff = old_bb ^ new_bb;
+            if (!diff) continue;
+
+            Color pc = piece_color(static_cast<Piece>(p));
+            PieceType pt = piece_type(static_cast<Piece>(p));
+
+            U64 rem = old_bb & diff;
+            while (rem) {
+                Square sq = static_cast<Square>(std::countr_zero(rem));
+                rem &= rem - 1;
+                int idx = feature_idx(perspective, bucket, hm, pc, pt, sq);
+                sub_feature(entry.accum, &l0w[static_cast<std::size_t>(idx) * HIDDEN_SIZE]);
+            }
+
+            U64 add = new_bb & diff;
+            while (add) {
+                Square sq = static_cast<Square>(std::countr_zero(add));
+                add &= add - 1;
+                int idx = feature_idx(perspective, bucket, hm, pc, pt, sq);
+                add_feature(entry.accum, &l0w[static_cast<std::size_t>(idx) * HIDDEN_SIZE]);
+            }
+
+            entry.pieces[p] = new_bb;
+        }
+
+        int16_t* dst = (perspective == WHITE) ? accum.w : accum.b;
+        std::memcpy(dst, entry.accum, HIDDEN_SIZE * sizeof(int16_t));
+        accum.gen[perspective] = g_generation;
     }
 
     static inline void update_perspective(const int16_t* src, int16_t* dst,
@@ -234,20 +308,24 @@ namespace NNUE {
         }
     }
 
-    void apply_dirty(const Accumulator& src, Accumulator& dst, const DirtyPiece& dirty) {
-        if (!g_loaded || src.gen != g_generation) return;
-        const int16_t* w_adds[2]{};
-        const int16_t* b_adds[2]{};
-        const int16_t* w_subs[2]{};
-        const int16_t* b_subs[2]{};
+    void apply_dirty_perspective(Color perspective, Square king_sq,
+                                 const Accumulator& src, Accumulator& dst,
+                                 const DirtyPiece& dirty) {
+        if (!g_loaded || src.gen[perspective] != g_generation) return;
+
+        uint8_t bh = king_bucket_hm(perspective, king_sq);
+        int bucket = bh >> 1;
+        int hm = (bh & 1) ? 7 : 0;
+
+        const int16_t* adds[2]{};
+        const int16_t* subs[2]{};
 
         for (int i = 0; i < dirty.num_add; ++i) {
             Piece pc = static_cast<Piece>(dirty.add[i].pc);
             Square sq = static_cast<Square>(dirty.add[i].sq);
             Color c = piece_color(pc);
             PieceType pt = piece_type(pc);
-            w_adds[i] = &l0w[static_cast<std::size_t>(feature_idx(WHITE, c, pt, sq)) * HIDDEN_SIZE];
-            b_adds[i] = &l0w[static_cast<std::size_t>(feature_idx(BLACK, c, pt, sq)) * HIDDEN_SIZE];
+            adds[i] = &l0w[static_cast<std::size_t>(feature_idx(perspective, bucket, hm, c, pt, sq)) * HIDDEN_SIZE];
         }
 
         for (int i = 0; i < dirty.num_sub; ++i) {
@@ -255,13 +333,13 @@ namespace NNUE {
             Square sq = static_cast<Square>(dirty.sub[i].sq);
             Color c = piece_color(pc);
             PieceType pt = piece_type(pc);
-            w_subs[i] = &l0w[static_cast<std::size_t>(feature_idx(WHITE, c, pt, sq)) * HIDDEN_SIZE];
-            b_subs[i] = &l0w[static_cast<std::size_t>(feature_idx(BLACK, c, pt, sq)) * HIDDEN_SIZE];
+            subs[i] = &l0w[static_cast<std::size_t>(feature_idx(perspective, bucket, hm, c, pt, sq)) * HIDDEN_SIZE];
         }
 
-        update_perspective(src.w, dst.w, w_adds, dirty.num_add, w_subs, dirty.num_sub);
-        update_perspective(src.b, dst.b, b_adds, dirty.num_add, b_subs, dirty.num_sub);
-        dst.gen = g_generation;
+        const int16_t* src_ptr = (perspective == WHITE) ? src.w : src.b;
+        int16_t* dst_ptr       = (perspective == WHITE) ? dst.w : dst.b;
+        update_perspective(src_ptr, dst_ptr, adds, dirty.num_add, subs, dirty.num_sub);
+        dst.gen[perspective] = g_generation;
     }
 
     int evaluate(const Board& board, const Accumulator& accum) {

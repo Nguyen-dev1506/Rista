@@ -77,6 +77,7 @@ public:
     std::vector<State> state_history;
     mutable std::vector<NNUE::Accumulator> accum_history;
     std::vector<NNUE::DirtyPiece> dirty_history;
+    mutable NNUE::FinnyTable finny_table;
     int state_ply;
 
     void ensure_accumulator() const;
