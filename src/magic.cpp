@@ -5,8 +5,9 @@
 namespace Magic {
     U64 BishopMasks[64];
     U64 RookMasks[64];
-    U64 BishopAttacks[64][512];
-    U64 RookAttacks[64][4096];
+    U64 AttackTable[107648];
+    U64* BishopAttackPtr[64];
+    U64* RookAttackPtr[64];
     U64 BishopMagics[64];
     U64 RookMagics[64];
     int BishopShifts[64];
@@ -132,6 +133,7 @@ namespace Magic {
     };
 
     void init() {
+        std::size_t offset = 0;
         for (int sq = 0; sq < 64; sq++) {
             BishopMasks[sq] = bishop_mask(sq);
             RookMasks[sq] = rook_mask(sq);
@@ -143,16 +145,21 @@ namespace Magic {
             BishopMagics[sq] = BishopMagicsConst[sq];
             RookMagics[sq] = RookMagicsConst[sq];
 
+            BishopAttackPtr[sq] = &AttackTable[offset];
             for (int i = 0; i < (1 << b_bits); i++) {
                 U64 occ = set_occupancy(i, b_bits, BishopMasks[sq]);
                 int magic_index = (occ * BishopMagics[sq]) >> BishopShifts[sq];
-                BishopAttacks[sq][magic_index] = bishop_attack(sq, occ);
+                BishopAttackPtr[sq][magic_index] = bishop_attack(sq, occ);
             }
+            offset += (1ULL << b_bits);
+
+            RookAttackPtr[sq] = &AttackTable[offset];
             for (int i = 0; i < (1 << r_bits); i++) {
                 U64 occ = set_occupancy(i, r_bits, RookMasks[sq]);
                 int magic_index = (occ * RookMagics[sq]) >> RookShifts[sq];
-                RookAttacks[sq][magic_index] = rook_attack(sq, occ);
+                RookAttackPtr[sq][magic_index] = rook_attack(sq, occ);
             }
+            offset += (1ULL << r_bits);
         }
     }
 }

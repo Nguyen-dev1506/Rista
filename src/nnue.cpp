@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <vector>
 
 namespace NNUE {
 
@@ -28,14 +29,16 @@ namespace NNUE {
         return color_offset + static_cast<int>(pt) * 64 + sq_p;
     }
 
-    bool init_memory(const void* data, std::size_t size, const char* label) {
-        if (!data || size < RAW_NET_BYTES) {
-            std::cout << "info string NNUE: data too small (" << size << " bytes, expected >= "
-                      << RAW_NET_BYTES << ")" << std::endl;
-            return false;
+    static bool load_from_buffer(const char* ptr, const char* label) {
+        const int16_t* new_l1w = reinterpret_cast<const int16_t*>(ptr + sizeof(l0w) + sizeof(l0b));
+        constexpr std::size_t l1w_count = sizeof(l1w) / sizeof(int16_t);
+        for (std::size_t i = 0; i < l1w_count; ++i) {
+            if (new_l1w[i] > 128 || new_l1w[i] < -128) {
+                std::cout << "info string NNUE: weight out of range (|l1w| > 128) in " << label << std::endl;
+                return false;
+            }
         }
 
-        const char* ptr = static_cast<const char*>(data);
         std::memcpy(l0w, ptr, sizeof(l0w));
         ptr += sizeof(l0w);
         std::memcpy(l0b, ptr, sizeof(l0b));
@@ -49,6 +52,16 @@ namespace NNUE {
         std::cout << "info string NNUE loaded: " << label
                   << " (768->" << HIDDEN_SIZE << "x2->" << NUM_BUCKETS << " SCReLU)" << std::endl;
         return true;
+    }
+
+    bool init_memory(const void* data, std::size_t size, const char* label) {
+        if (!data || size < RAW_NET_BYTES || size > RAW_NET_BYTES + 64) {
+            std::cout << "info string NNUE: invalid data size (" << size << " bytes, expected "
+                      << RAW_NET_BYTES << ".." << (RAW_NET_BYTES + 64) << ")" << std::endl;
+            return false;
+        }
+
+        return load_from_buffer(static_cast<const char*>(data), label);
     }
 
 #ifdef EMBED_NNUE
@@ -89,26 +102,21 @@ namespace NNUE {
         }
 
         std::streamsize size = file.tellg();
-        if (size < static_cast<std::streamsize>(RAW_NET_BYTES)) {
-            std::cout << "info string NNUE: file too small (" << size << " bytes, expected >= "
-                      << RAW_NET_BYTES << ")" << std::endl;
+        if (size < static_cast<std::streamsize>(RAW_NET_BYTES) ||
+            size > static_cast<std::streamsize>(RAW_NET_BYTES + 64)) {
+            std::cout << "info string NNUE: invalid file size (" << size << " bytes, expected "
+                      << RAW_NET_BYTES << ".." << (RAW_NET_BYTES + 64) << ")" << std::endl;
             return false;
         }
         file.seekg(0, std::ios::beg);
 
-        if (!file.read(reinterpret_cast<char*>(l0w), sizeof(l0w)) ||
-            !file.read(reinterpret_cast<char*>(l0b), sizeof(l0b)) ||
-            !file.read(reinterpret_cast<char*>(l1w), sizeof(l1w)) ||
-            !file.read(reinterpret_cast<char*>(l1b), sizeof(l1b))) {
+        std::vector<char> buf(RAW_NET_BYTES);
+        if (!file.read(buf.data(), static_cast<std::streamsize>(RAW_NET_BYTES))) {
             std::cout << "info string NNUE: failed to read weights from " << filename << std::endl;
             return false;
         }
 
-        g_loaded = true;
-        g_generation++;
-        std::cout << "info string NNUE loaded: " << filename
-                  << " (768->" << HIDDEN_SIZE << "x2->" << NUM_BUCKETS << " SCReLU)" << std::endl;
-        return true;
+        return load_from_buffer(buf.data(), filename.c_str());
     }
 
     bool is_loaded()  { return g_loaded; }
@@ -127,11 +135,9 @@ namespace NNUE {
     void refresh_accumulator(const Board& board, Accumulator& accum) {
         if (!g_loaded) return;
 
-        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
-            __m256i b = _mm256_load_si256(reinterpret_cast<const __m256i*>(l0b + i));
-            _mm256_store_si256(reinterpret_cast<__m256i*>(accum.w + i), b);
-            _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i), b);
-        }
+        const int16_t* w_ptrs[64];
+        const int16_t* b_ptrs[64];
+        int n_feat = 0;
 
         for (int c = WHITE; c <= BLACK; ++c) {
             Color col = static_cast<Color>(c);
@@ -144,10 +150,32 @@ namespace NNUE {
 
                     int iw = feature_idx(WHITE, col, ptype, sq);
                     int ib = feature_idx(BLACK, col, ptype, sq);
-                    add_feature(accum.w, &l0w[static_cast<std::size_t>(iw) * HIDDEN_SIZE]);
-                    add_feature(accum.b, &l0w[static_cast<std::size_t>(ib) * HIDDEN_SIZE]);
+                    w_ptrs[n_feat] = &l0w[static_cast<std::size_t>(iw) * HIDDEN_SIZE];
+                    b_ptrs[n_feat] = &l0w[static_cast<std::size_t>(ib) * HIDDEN_SIZE];
+                    n_feat++;
                 }
             }
+        }
+
+        for (int i = 0; i < HIDDEN_SIZE; i += 32) {
+            __m256i vw0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(l0b + i));
+            __m256i vw1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(l0b + i + 16));
+            __m256i vb0 = vw0;
+            __m256i vb1 = vw1;
+
+            for (int k = 0; k < n_feat; ++k) {
+                const int16_t* wp = w_ptrs[k] + i;
+                const int16_t* bp = b_ptrs[k] + i;
+                vw0 = _mm256_add_epi16(vw0, _mm256_load_si256(reinterpret_cast<const __m256i*>(wp)));
+                vw1 = _mm256_add_epi16(vw1, _mm256_load_si256(reinterpret_cast<const __m256i*>(wp + 16)));
+                vb0 = _mm256_add_epi16(vb0, _mm256_load_si256(reinterpret_cast<const __m256i*>(bp)));
+                vb1 = _mm256_add_epi16(vb1, _mm256_load_si256(reinterpret_cast<const __m256i*>(bp + 16)));
+            }
+
+            _mm256_store_si256(reinterpret_cast<__m256i*>(accum.w + i), vw0);
+            _mm256_store_si256(reinterpret_cast<__m256i*>(accum.w + i + 16), vw1);
+            _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i), vb0);
+            _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i + 16), vb1);
         }
         accum.gen = g_generation;
     }
@@ -189,7 +217,9 @@ namespace NNUE {
                 _mm256_store_si256(reinterpret_cast<__m256i*>(dst + i), v);
             }
         } else if (n_sub == 0 && n_add == 0) {
-            std::memcpy(dst, src, HIDDEN_SIZE * sizeof(int16_t));
+            if (dst != src) {
+                std::memcpy(dst, src, HIDDEN_SIZE * sizeof(int16_t));
+            }
         } else {
             for (int i = 0; i < HIDDEN_SIZE; i += 16) {
                 __m256i v = _mm256_load_si256(reinterpret_cast<const __m256i*>(src + i));
@@ -205,6 +235,7 @@ namespace NNUE {
     }
 
     void apply_dirty(const Accumulator& src, Accumulator& dst, const DirtyPiece& dirty) {
+        if (!g_loaded || src.gen != g_generation) return;
         const int16_t* w_adds[2]{};
         const int16_t* b_adds[2]{};
         const int16_t* w_subs[2]{};
@@ -245,29 +276,51 @@ namespace NNUE {
 
         const __m256i zero = _mm256_setzero_si256();
         const __m256i qa   = _mm256_set1_epi16(QA);
-        __m256i sum_vec    = _mm256_setzero_si256();
+        __m256i sum0 = _mm256_setzero_si256();
+        __m256i sum1 = _mm256_setzero_si256();
+        __m256i sum2 = _mm256_setzero_si256();
+        __m256i sum3 = _mm256_setzero_si256();
 
-        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
-            __m256i a  = _mm256_load_si256(reinterpret_cast<const __m256i*>(stm + i));
-            a          = _mm256_max_epi16(zero, _mm256_min_epi16(a, qa));
-            __m256i w  = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + i));
-            __m256i aw = _mm256_mullo_epi16(a, w);
-            sum_vec    = _mm256_add_epi32(sum_vec, _mm256_madd_epi16(aw, a));
+        for (int i = 0; i < HIDDEN_SIZE; i += 64) {
+            __m256i a0 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(stm + i)), qa));
+            __m256i a1 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(stm + i + 16)), qa));
+            __m256i a2 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(stm + i + 32)), qa));
+            __m256i a3 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(stm + i + 48)), qa));
+
+            __m256i w0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + i));
+            __m256i w1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + i + 16));
+            __m256i w2 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + i + 32));
+            __m256i w3 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + i + 48));
+
+            sum0 = _mm256_add_epi32(sum0, _mm256_madd_epi16(_mm256_mullo_epi16(a0, w0), a0));
+            sum1 = _mm256_add_epi32(sum1, _mm256_madd_epi16(_mm256_mullo_epi16(a1, w1), a1));
+            sum2 = _mm256_add_epi32(sum2, _mm256_madd_epi16(_mm256_mullo_epi16(a2, w2), a2));
+            sum3 = _mm256_add_epi32(sum3, _mm256_madd_epi16(_mm256_mullo_epi16(a3, w3), a3));
         }
 
-        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
-            __m256i a  = _mm256_load_si256(reinterpret_cast<const __m256i*>(ntm + i));
-            a          = _mm256_max_epi16(zero, _mm256_min_epi16(a, qa));
-            __m256i w  = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + HIDDEN_SIZE + i));
-            __m256i aw = _mm256_mullo_epi16(a, w);
-            sum_vec    = _mm256_add_epi32(sum_vec, _mm256_madd_epi16(aw, a));
+        for (int i = 0; i < HIDDEN_SIZE; i += 64) {
+            __m256i a0 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(ntm + i)), qa));
+            __m256i a1 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(ntm + i + 16)), qa));
+            __m256i a2 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(ntm + i + 32)), qa));
+            __m256i a3 = _mm256_max_epi16(zero, _mm256_min_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(ntm + i + 48)), qa));
+
+            __m256i w0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + HIDDEN_SIZE + i));
+            __m256i w1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + HIDDEN_SIZE + i + 16));
+            __m256i w2 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + HIDDEN_SIZE + i + 32));
+            __m256i w3 = _mm256_load_si256(reinterpret_cast<const __m256i*>(bucket_l1w + HIDDEN_SIZE + i + 48));
+
+            sum0 = _mm256_add_epi32(sum0, _mm256_madd_epi16(_mm256_mullo_epi16(a0, w0), a0));
+            sum1 = _mm256_add_epi32(sum1, _mm256_madd_epi16(_mm256_mullo_epi16(a1, w1), a1));
+            sum2 = _mm256_add_epi32(sum2, _mm256_madd_epi16(_mm256_mullo_epi16(a2, w2), a2));
+            sum3 = _mm256_add_epi32(sum3, _mm256_madd_epi16(_mm256_mullo_epi16(a3, w3), a3));
         }
 
+        __m256i sum_vec = _mm256_add_epi32(_mm256_add_epi32(sum0, sum1), _mm256_add_epi32(sum2, sum3));
         __m128i lo = _mm256_castsi256_si128(sum_vec);
         __m128i hi = _mm256_extracti128_si256(sum_vec, 1);
         __m128i s  = _mm_add_epi32(lo, hi);
-        s = _mm_hadd_epi32(s, s);
-        s = _mm_hadd_epi32(s, s);
+        s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(1, 0, 3, 2)));
+        s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(2, 3, 0, 1)));
         int32_t sum = _mm_cvtsi128_si32(s);
 
         int32_t eval = ((sum / QA + static_cast<int32_t>(l1b[bucket])) * EVAL_SCALE) / (QA * QB);

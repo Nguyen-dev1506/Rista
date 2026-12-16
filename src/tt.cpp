@@ -51,14 +51,16 @@ void TranspositionTable::clear() {
     current_age = 0;
 }
 
-bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, int ply) {
+bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int ply) {
     tt_eval = TT_NO_EVAL;
+    tt_pv = false;
+    tt_found = false;
     if (num_clusters == 0) return false;
 
     const TTCluster& cluster = clusters[cluster_index(key)];
     for (int i = 0; i < 4; i++) {
-        U64 d = cluster.entries[i].data.load(std::memory_order_relaxed);
-        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_relaxed);
+        U64 d = cluster.entries[i].data.load(std::memory_order_acquire);
+        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_acquire);
         if ((kx ^ d) == key) {
             int16_t e_score, e_eval;
             uint16_t e_move;
@@ -66,22 +68,23 @@ bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& sco
             uint8_t e_flag_age;
             unpack_data(d, e_score, e_eval, e_move, e_depth, e_flag_age);
 
+            tt_found = true;
             best_move = e_move;
             tt_eval = e_eval;
-            if (e_depth >= depth) {
-                TTFlag flag = static_cast<TTFlag>(e_flag_age & 3);
-                int tt_score = score_from_tt(e_score, ply);
+            tt_pv = ((e_flag_age >> 2) & 1) != 0;
+            TTFlag flag = static_cast<TTFlag>(e_flag_age & 3);
+            tt_flag = flag;
+            int tt_score = score_from_tt(e_score, ply);
+            score = tt_score;
 
+            if (e_depth >= depth) {
                 if (flag == TT_EXACT) {
-                    score = tt_score;
                     return true;
                 }
                 if (flag == TT_ALPHA && tt_score <= alpha) {
-                    score = tt_score;
                     return true;
                 }
                 if (flag == TT_BETA && tt_score >= beta) {
-                    score = tt_score;
                     return true;
                 }
             }
@@ -95,8 +98,8 @@ bool TranspositionTable::probe_for_singular(U64 key, int& tt_depth, int& tt_scor
     if (num_clusters == 0) return false;
     const TTCluster& cluster = clusters[cluster_index(key)];
     for (int i = 0; i < 4; i++) {
-        U64 d = cluster.entries[i].data.load(std::memory_order_relaxed);
-        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_relaxed);
+        U64 d = cluster.entries[i].data.load(std::memory_order_acquire);
+        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_acquire);
         if ((kx ^ d) == key) {
             int16_t e_score, e_eval;
             uint16_t e_move;
@@ -113,12 +116,13 @@ bool TranspositionTable::probe_for_singular(U64 key, int& tt_depth, int& tt_scor
     return false;
 }
 
-void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint16_t best_move, int eval) {
+void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint16_t best_move, int eval, bool tt_pv) {
     if (num_clusters == 0) return;
     TTCluster& cluster = clusters[cluster_index(key)];
 
     int16_t clamped_eval = (eval == TT_NO_EVAL) ? TT_NO_EVAL : static_cast<int16_t>(std::clamp(eval, -32767, 32767));
     int clamped_depth = std::clamp(depth, 0, 127);
+    uint8_t pv_bit = tt_pv ? 4 : 0;
 
     int replace_idx = 0;
     int worst_val = 999999;
@@ -126,8 +130,8 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
     U64 matched_data = 0;
 
     for (int i = 0; i < 4; i++) {
-        U64 d = cluster.entries[i].data.load(std::memory_order_relaxed);
-        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_relaxed);
+        U64 d = cluster.entries[i].data.load(std::memory_order_acquire);
+        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_acquire);
         U64 rk = kx ^ d;
         if (rk == key) {
             replace_idx = i;
@@ -145,7 +149,7 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
         int8_t e_depth;
         uint8_t e_flag_age;
         unpack_data(d, e_score, e_eval, e_move, e_depth, e_flag_age);
-        int age_diff = (static_cast<int>(current_age) - static_cast<int>(e_flag_age >> 2)) & 63;
+        int age_diff = (static_cast<int>(current_age) - static_cast<int>(e_flag_age >> 3)) & 31;
         int val = static_cast<int>(e_depth) - 8 * age_diff + ((e_flag_age & 3) == TT_EXACT ? 2 : 0);
         if (val < worst_val) {
             worst_val = val;
@@ -166,50 +170,50 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
             if (clamped_depth == 0) {
                 return;
             }
-            uint16_t new_move = (best_move != 0) ? best_move : e_move;
-            uint8_t new_flag_age = (current_age << 2) | (e_flag_age & 3);
+            uint16_t new_move = (e_move != 0) ? e_move : best_move;
+            uint8_t new_flag_age = (current_age << 3) | (e_flag_age & 4) | pv_bit | (e_flag_age & 3);
             int16_t new_eval = (clamped_eval != TT_NO_EVAL) ? clamped_eval : e_eval;
             U64 new_data = pack_data(e_score, new_eval, new_move, e_depth, new_flag_age);
             if (new_data != matched_data) {
-                slot.data.store(new_data, std::memory_order_relaxed);
-                slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+                slot.data.store(new_data, std::memory_order_release);
+                slot.key_xor_data.store(key ^ new_data, std::memory_order_release);
             }
             return;
         }
         if (e_depth == clamped_depth && (e_flag_age & 3) == TT_EXACT && flag != TT_EXACT) {
             uint16_t new_move = (best_move != 0 && e_move == 0) ? best_move : e_move;
-            uint8_t new_flag_age = (current_age << 2) | TT_EXACT;
+            uint8_t new_flag_age = (current_age << 3) | (e_flag_age & 4) | pv_bit | TT_EXACT;
             U64 new_data = pack_data(e_score, e_eval, new_move, e_depth, new_flag_age);
             if (new_data != matched_data) {
-                slot.data.store(new_data, std::memory_order_relaxed);
-                slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+                slot.data.store(new_data, std::memory_order_release);
+                slot.key_xor_data.store(key ^ new_data, std::memory_order_release);
             }
             return;
         }
 
         uint16_t new_move = (best_move != 0) ? best_move : e_move;
         int16_t new_eval = (clamped_eval != TT_NO_EVAL) ? clamped_eval : e_eval;
-        uint8_t new_flag_age = (current_age << 2) | (flag & 3);
+        uint8_t new_flag_age = (current_age << 3) | pv_bit | (flag & 3);
         U64 new_data = pack_data(static_cast<int16_t>(score), new_eval, new_move, static_cast<int8_t>(clamped_depth), new_flag_age);
         if (new_data != matched_data) {
-            slot.data.store(new_data, std::memory_order_relaxed);
-            slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+            slot.data.store(new_data, std::memory_order_release);
+            slot.key_xor_data.store(key ^ new_data, std::memory_order_release);
         }
         return;
     }
 
-    uint8_t new_flag_age = (current_age << 2) | (flag & 3);
+    uint8_t new_flag_age = (current_age << 3) | pv_bit | (flag & 3);
     U64 new_data = pack_data(static_cast<int16_t>(score), clamped_eval, best_move, static_cast<int8_t>(clamped_depth), new_flag_age);
-    slot.data.store(new_data, std::memory_order_relaxed);
-    slot.key_xor_data.store(key ^ new_data, std::memory_order_relaxed);
+    slot.data.store(new_data, std::memory_order_release);
+    slot.key_xor_data.store(key ^ new_data, std::memory_order_release);
 }
 
 uint16_t TranspositionTable::probe_move(U64 key) {
     if (num_clusters == 0) return 0;
     const TTCluster& cluster = clusters[cluster_index(key)];
     for (int i = 0; i < 4; i++) {
-        U64 d = cluster.entries[i].data.load(std::memory_order_relaxed);
-        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_relaxed);
+        U64 d = cluster.entries[i].data.load(std::memory_order_acquire);
+        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_acquire);
         if ((kx ^ d) == key) {
             int16_t e_score, e_eval;
             uint16_t e_move;

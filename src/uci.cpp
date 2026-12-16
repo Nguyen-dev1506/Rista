@@ -42,11 +42,15 @@ namespace UCI {
 
     void loop(const char* exe_path) {
         Search::init_LMR();
-        tb_init("syzygy");
+        std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
+        std::filesystem::path syzygy_dir = exe_dir / "syzygy";
+        tb_init(syzygy_dir.string().c_str());
+        if (TB_LARGEST == 0) {
+            tb_init("syzygy");
+        }
         if (TB_LARGEST > 0) {
             std::cout << "info string Syzygy tablebases default loaded, largest: " << TB_LARGEST << std::endl;
         }
-        std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
         
         std::filesystem::path nnue_path = exe_dir / "rista_512_b8.nnue";
         if (!NNUE::init(nnue_path.string()) && !NNUE::init("rista_512_b8.nnue")) {
@@ -73,7 +77,7 @@ namespace UCI {
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 4" << std::endl;
+                std::cout << "id name Rista 4.1" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -144,7 +148,14 @@ namespace UCI {
                 } else if (name == "SingularExt") {
                     Search::singular_ext_on = (value == "true");
                 } else if (name == "Use NNUE") {
+                    if (search_thread.joinable()) {
+                        Search::time_over = true;
+                        search_thread.join();
+                    }
                     NNUE::set_enabled(value == "true");
+                    if (!NNUE::is_enabled()) {
+                        board.recompute_hce();
+                    }
                 } else if (name == "EvalFile") {
                     if (!value.empty() && value != "<empty>") {
                         if (search_thread.joinable()) {
@@ -158,11 +169,16 @@ namespace UCI {
                         Search::time_over = true;
                         search_thread.join();
                     }
-                    tb_init(value.c_str());
-                    if (TB_LARGEST > 0) {
-                        std::cout << "info string Syzygy tablebases loaded, largest: " << TB_LARGEST << "\n";
+                    if (value.empty() || value == "<empty>") {
+                        tb_init("");
+                        std::cout << "info string Syzygy tablebases cleared\n";
                     } else {
-                        std::cout << "info string Syzygy tablebases not found or invalid\n";
+                        tb_init(value.c_str());
+                        if (TB_LARGEST > 0) {
+                            std::cout << "info string Syzygy tablebases loaded, largest: " << TB_LARGEST << "\n";
+                        } else {
+                            std::cout << "info string Syzygy tablebases not found or invalid\n";
+                        }
                     }
                 }
             } else if (token == "ucinewgame") {
@@ -254,11 +270,12 @@ namespace UCI {
                     else if (token == "movestogo") rd_i(movestogo);
                     else if (token == "movetime") { rd_i(time); has_movetime = true; }
                     else if (token == "infinite") { depth = 64; saw_infinite = true; saw_limit = true; }
-                    else if (token == "ponder") { /* not implemented */ }
+                    else if (token == "ponder") { depth = 64; saw_infinite = true; saw_limit = true; }
                     else if (token == "nodes") { rd_ll(nodes_limit); has_nodes = true; }
                     else if (token == "mate") rd_i(mate_moves);
                 }
                 if (!saw_limit && !saw_infinite) depth = 8;
+                if (mate_moves > 0) depth = std::min(depth, std::clamp(mate_moves * 2, 1, 64));
                 if (depth <= 0) depth = 8;
                 if (has_nodes && nodes_limit <= 0) nodes_limit = 1;
                 int soft_time = time;
@@ -281,6 +298,8 @@ namespace UCI {
                             soft_time = std::clamp(base_time, 1, std::max(1, available / 2));
                             time = std::clamp(base_time * 3, 1, available);
                         }
+                    } else if (has_wtime || has_btime) {
+                        depth = 8;
                     }
                 }
                 if (search_thread.joinable()) {
@@ -298,7 +317,13 @@ namespace UCI {
             } else if (token == "perft") {
                 if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
                 int depth = 5;
-                if (iss >> token) depth = std::stoi(token);
+                if (iss >> token) {
+                    try {
+                        depth = std::clamp(std::stoi(token), 0, 20);
+                    } catch (const std::exception&) {
+                        depth = 5;
+                    }
+                }
                 auto start = std::chrono::steady_clock::now();
                 uint64_t nodes = Search::perft(board, depth);
                 auto end = std::chrono::steady_clock::now();
@@ -315,6 +340,10 @@ namespace UCI {
                 }
                 break;
             }
+        }
+        Search::time_over = true;
+        if (search_thread.joinable()) {
+            search_thread.join();
         }
         Search::shutdown();
     }

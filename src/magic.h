@@ -6,8 +6,9 @@
 namespace Magic {
     extern U64 BishopMasks[64];
     extern U64 RookMasks[64];
-    extern U64 BishopAttacks[64][512];
-    extern U64 RookAttacks[64][4096];
+    extern U64 AttackTable[107648];
+    extern U64* BishopAttackPtr[64];
+    extern U64* RookAttackPtr[64];
     extern U64 BishopMagics[64];
     extern U64 RookMagics[64];
     extern int BishopShifts[64];
@@ -19,14 +20,14 @@ namespace Magic {
         occupancy &= BishopMasks[sq];
         occupancy *= BishopMagics[sq];
         occupancy >>= BishopShifts[sq];
-        return BishopAttacks[sq][occupancy];
+        return BishopAttackPtr[sq][occupancy];
     }
 
     inline U64 get_rook_attacks(Square sq, U64 occupancy) {
         occupancy &= RookMasks[sq];
         occupancy *= RookMagics[sq];
         occupancy >>= RookShifts[sq];
-        return RookAttacks[sq][occupancy];
+        return RookAttackPtr[sq][occupancy];
     }
 
     inline U64 get_queen_attacks(Square sq, U64 occupancy) {

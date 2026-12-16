@@ -25,7 +25,7 @@ extern "C" {
 namespace Search {
     alignas(64) std::atomic<uint64_t> nodes(0);
     alignas(64) std::atomic<bool> time_over(false);
-    std::atomic<bool> abort_allowed(false);
+    alignas(64) std::atomic<bool> abort_allowed(false);
     std::atomic<bool> own_book(true);
     // A/B test switches (default true = current behavior unchanged).
     std::atomic<bool> non_pv_check_ext(true);
@@ -51,7 +51,8 @@ namespace Search {
     struct alignas(64) ThreadData {
         int thread_id = 0;
         int sel_depth = 0;
-        int local_nodes = 0;
+        uint64_t local_nodes = 0;
+        std::atomic<uint64_t> reported_nodes{0};
         int completed_depth = 0;
         int best_score = 0;
         uint16_t best_move = 0;
@@ -70,6 +71,11 @@ namespace Search {
         std::unique_ptr<Eval::PawnEntry[]> pawn_table;
         Move pv[128][128]{};
         int pv_len[128]{};
+        Move best_pv[128]{};
+        int best_pv_len = 0;
+        uint16_t root_moves[256]{};
+        uint64_t root_move_nodes[256]{};
+        int num_root_moves = 0;
 
         Eval::PawnEntry* get_pawn_table() {
             if (!NNUE::is_enabled() && !pawn_table) {
@@ -103,6 +109,18 @@ namespace Search {
     const Board* root_board_ptr = nullptr;
     int root_depth_limit = 0;
     int root_soft_time_ms = 0;
+    ThreadData* active_tds[128]{};
+    int active_num_threads = 1;
+
+    inline uint64_t get_total_nodes() {
+        uint64_t total = 0;
+        for (int i = 0; i < active_num_threads; i++) {
+            if (active_tds[i]) {
+                total += active_tds[i]->reported_nodes.load(std::memory_order_relaxed);
+            }
+        }
+        return total;
+    }
 
     void run_worker(int thread_id, const Board& board, int depth_limit, int soft_time_ms);
 
@@ -199,7 +217,7 @@ namespace Search {
     }
 
     void check_time(int thread_id) {
-        if (max_nodes > 0 && (long long)nodes.load(std::memory_order_relaxed) >= max_nodes) {
+        if (max_nodes > 0 && static_cast<long long>(get_total_nodes()) >= max_nodes) {
             time_over.store(true, std::memory_order_relaxed);
             return;
         }
@@ -302,6 +320,83 @@ namespace Search {
         return gain[0];
     }
 
+    bool see_ge(const Board& board, Move move, int threshold) {
+        Square from = move.from();
+        Square to = move.to();
+        Piece p = board.piece_on(from);
+        if (p == EMPTY_PIECE) return 0 >= threshold;
+
+        Piece target = board.piece_on(to);
+        int swap = (target != EMPTY_PIECE ? Eval::PieceValueMG[piece_type(target)] : 0) - threshold;
+        Piece attacker = p;
+
+        if (move.flags() >= N_PROMO) {
+            Piece promo_piece = static_cast<Piece>((board.side_to_move == WHITE ? W_KNIGHT : B_KNIGHT) + (move.flags() & 3));
+            swap += Eval::PieceValueMG[piece_type(promo_piece)] - Eval::PieceValueMG[PAWN];
+            attacker = promo_piece;
+        } else if (move.flags() == EP_CAPTURE) {
+            swap += Eval::PieceValueMG[PAWN];
+        }
+
+        if (swap < 0) return false;
+
+        swap = Eval::PieceValueMG[piece_type(attacker)] - swap;
+        if (swap <= 0) return true;
+
+        U64 occ = board.occ() ^ (1ULL << from);
+        if (move.flags() == EP_CAPTURE) {
+            Square cap_sq = (board.side_to_move == WHITE) ? static_cast<Square>(to - 8) : static_cast<Square>(to + 8);
+            occ ^= (1ULL << cap_sq);
+        }
+
+        Color stm = (board.side_to_move == WHITE) ? BLACK : WHITE;
+        int res = 1;
+
+        while (true) {
+            Square atk_sq = NO_SQ;
+            Piece atk_piece = EMPTY_PIECE;
+
+            U64 side_occ = board.colors[stm] & occ;
+            if (side_occ) {
+                U64 p_att = Bitboards::PawnAttacks[stm == WHITE ? BLACK : WHITE][to] & board.pieces[stm == WHITE ? W_PAWN : B_PAWN] & occ;
+                if (p_att) { atk_sq = static_cast<Square>(std::countr_zero(p_att)); atk_piece = stm == WHITE ? W_PAWN : B_PAWN; }
+                else {
+                    U64 n_att = Bitboards::KnightAttacks[to] & board.pieces[stm == WHITE ? W_KNIGHT : B_KNIGHT] & occ;
+                    if (n_att) { atk_sq = static_cast<Square>(std::countr_zero(n_att)); atk_piece = stm == WHITE ? W_KNIGHT : B_KNIGHT; }
+                    else {
+                        U64 b_rays = Magic::get_bishop_attacks(to, occ);
+                        U64 b_att = b_rays & board.pieces[stm == WHITE ? W_BISHOP : B_BISHOP] & occ;
+                        if (b_att) { atk_sq = static_cast<Square>(std::countr_zero(b_att)); atk_piece = stm == WHITE ? W_BISHOP : B_BISHOP; }
+                        else {
+                            U64 r_rays = Magic::get_rook_attacks(to, occ);
+                            U64 r_att = r_rays & board.pieces[stm == WHITE ? W_ROOK : B_ROOK] & occ;
+                            if (r_att) { atk_sq = static_cast<Square>(std::countr_zero(r_att)); atk_piece = stm == WHITE ? W_ROOK : B_ROOK; }
+                            else {
+                                U64 q_att = (b_rays | r_rays) & board.pieces[stm == WHITE ? W_QUEEN : B_QUEEN] & occ;
+                                if (q_att) { atk_sq = static_cast<Square>(std::countr_zero(q_att)); atk_piece = stm == WHITE ? W_QUEEN : B_QUEEN; }
+                                else {
+                                    U64 k_att = Bitboards::KingAttacks[to] & board.pieces[stm == WHITE ? W_KING : B_KING] & occ;
+                                    if (k_att) { atk_sq = static_cast<Square>(std::countr_zero(k_att)); atk_piece = stm == WHITE ? W_KING : B_KING; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (atk_sq == NO_SQ) break;
+
+            res ^= 1;
+            swap = Eval::PieceValueMG[piece_type(atk_piece)] - swap;
+            if (swap < res) break;
+
+            occ ^= (1ULL << atk_sq);
+            stm = (stm == WHITE) ? BLACK : WHITE;
+        }
+
+        return res != 0;
+    }
+
     inline int get_quiet_history(const ThreadData& td, const Board& board, Move m, int ply) {
         int hist = td.history[board.side_to_move][m.from()][m.to()];
         Piece curr_piece = board.piece_on(m.from());
@@ -371,7 +466,9 @@ namespace Search {
         uint16_t tt_move;
         uint16_t k1, k2, cm;
         int ply;
+        bool in_check;
         Stage stage;
+        Stage stage_yielded = STAGE_TT;
 
         MoveList list;
         int cap_count = 0;
@@ -385,16 +482,32 @@ namespace Search {
         int quiet_idx = 0;
         int quiet_scores[256]{};
         bool quiets_scored = false;
+        bool moves_generated = false;
 
-        MovePicker(const ThreadData& td_, const Board& board_, uint16_t tt_m, int ply_)
-            : td(td_), board(board_), tt_move(tt_m), ply(ply_), stage(STAGE_TT) {
+        MovePicker(const ThreadData& td_, const Board& board_, uint16_t tt_m, int ply_, bool in_chk)
+            : td(td_), board(board_), tt_move(tt_m), ply(ply_), in_check(in_chk), stage(STAGE_TT) {
             k1 = td.killer_moves[ply][0];
             k2 = td.killer_moves[ply][1];
             cm = (ply > 0 && td.move_stack[ply].move != 0)
                  ? td.countermove[td.move_stack[ply].from()][td.move_stack[ply].to()]
                  : 0;
+        }
 
-            MoveGen::generate_pseudo_legal(board, list, false);
+        void generate_and_score_captures() {
+            if (in_check) {
+                MoveGen::generate_evasions(board, list, false);
+            } else {
+                MoveGen::generate_pseudo_legal(board, list, false);
+            }
+
+            if (tt_move != 0) {
+                for (int i = 0; i < list.count; i++) {
+                    if (list.moves[i].move == tt_move) {
+                        list.moves[i] = list.moves[--list.count];
+                        break;
+                    }
+                }
+            }
 
             // Partition tactical moves (captures + Q_PROMO) to [0, cap_count)
             // and quiet/underpromo moves to [cap_count, list.count).
@@ -429,6 +542,7 @@ namespace Search {
                 }
             }
             quiet_idx = cap_count;
+            moves_generated = true;
         }
 
         bool take_if_present(uint16_t target, int start_idx, int end_idx, Move& out) {
@@ -448,25 +562,16 @@ namespace Search {
                 switch (stage) {
                     case STAGE_TT: {
                         stage = STAGE_GOOD_CAPTURES;
-                        if (tt_move != 0) {
-                            for (int i = 0; i < list.count; i++) {
-                                if (list.moves[i].move == tt_move) {
-                                    Move m = list.moves[i];
-                                    if (i < cap_count) {
-                                        list.moves[i] = list.moves[cap_idx];
-                                        cap_scores[i] = cap_scores[cap_idx];
-                                        cap_idx++;
-                                    } else {
-                                        list.moves[i] = list.moves[quiet_idx];
-                                        quiet_idx++;
-                                    }
-                                    return m;
-                                }
-                            }
+                        if (tt_move != 0 && board.is_pseudo_legal(tt_move)) {
+                            stage_yielded = STAGE_TT;
+                            return Move(tt_move);
                         }
                         break;
                     }
                     case STAGE_GOOD_CAPTURES: {
+                        if (!moves_generated) {
+                            generate_and_score_captures();
+                        }
                         while (cap_idx < cap_count) {
                             int best_i = cap_idx;
                             int best_s = cap_scores[cap_idx];
@@ -481,12 +586,13 @@ namespace Search {
                             cap_scores[best_i] = cap_scores[cap_idx];
                             cap_idx++;
 
-                            if (m.flags() != Q_PROMO && see(board, m) < 0) {
+                            if (m.flags() != Q_PROMO && !see_ge(board, m, 0)) {
                                 if (bad_cap_count < 64) {
                                     bad_caps[bad_cap_count++] = m;
                                 }
                                 continue;
                             }
+                            stage_yielded = STAGE_GOOD_CAPTURES;
                             return m;
                         }
                         stage = STAGE_KILLER_1;
@@ -497,6 +603,7 @@ namespace Search {
                         Move m;
                         if (take_if_present(k1, quiet_idx, list.count, m)) {
                             quiet_idx++;
+                            stage_yielded = STAGE_KILLER_1;
                             return m;
                         }
                         break;
@@ -506,6 +613,7 @@ namespace Search {
                         Move m;
                         if (k2 != k1 && take_if_present(k2, quiet_idx, list.count, m)) {
                             quiet_idx++;
+                            stage_yielded = STAGE_KILLER_2;
                             return m;
                         }
                         break;
@@ -515,6 +623,7 @@ namespace Search {
                         Move m;
                         if (cm != k1 && cm != k2 && take_if_present(cm, quiet_idx, list.count, m)) {
                             quiet_idx++;
+                            stage_yielded = STAGE_COUNTERMOVE;
                             return m;
                         }
                         break;
@@ -544,6 +653,7 @@ namespace Search {
                             list.moves[best_i] = list.moves[quiet_idx];
                             quiet_scores[best_i] = quiet_scores[quiet_idx];
                             quiet_idx++;
+                            stage_yielded = STAGE_QUIETS;
                             return m;
                         }
                         stage = STAGE_BAD_CAPTURES;
@@ -551,6 +661,7 @@ namespace Search {
                     }
                     case STAGE_BAD_CAPTURES: {
                         if (bad_cap_idx < bad_cap_count) {
+                            stage_yielded = STAGE_BAD_CAPTURES;
                             return bad_caps[bad_cap_idx++];
                         }
                         stage = STAGE_DONE;
@@ -569,27 +680,19 @@ namespace Search {
         if (ply > td.sel_depth) td.sel_depth = ply;
         if (ply >= 127) return Eval::evaluate(board, td.get_pawn_table());
         
-        td.local_nodes++; 
-        if (td.local_nodes >= 1024) { 
-            nodes.fetch_add(1024, std::memory_order_relaxed); 
-            td.local_nodes = 0; 
-            check_time(td.thread_id); 
+        td.local_nodes++;
+        if ((td.local_nodes & 1023) == 0) {
+            td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
+            check_time(td.thread_id);
         }
 
         bool is_pv = (beta - alpha > 1);
         int original_alpha = alpha;
-        uint16_t tt_move = 0;
-        int tt_score = 0;
-        int tt_eval = TT_NO_EVAL;
-        if (TT.probe(board.hash_key, 0, alpha, beta, tt_score, tt_move, tt_eval, ply) && !is_pv) {
-            return tt_score;
-        }
-
         bool in_check = board.is_in_check(board.side_to_move);
-        if (in_check && is_draw(board, ply)) {
-            if (board.half_moves >= 100) {
+        if (is_draw(board, ply)) {
+            if (in_check && board.half_moves >= 100) {
                 MoveList chk_list;
-                MoveGen::generate_pseudo_legal(board, chk_list, false);
+                MoveGen::generate_evasions(board, chk_list, false);
                 bool has_legal = false;
                 for (int i = 0; i < chk_list.count; i++) {
                     board.make_move(chk_list.moves[i]);
@@ -602,6 +705,17 @@ namespace Search {
             return 0;
         }
 
+        uint16_t tt_move = 0;
+        int tt_score = 0;
+        int tt_eval = TT_NO_EVAL;
+        bool tt_was_pv = false;
+        TTFlag tt_flag = TT_EXACT;
+        bool tt_found = false;
+        if (TT.probe(board.hash_key, 0, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, ply) && !is_pv) {
+            return tt_score;
+        }
+        bool tt_pv = is_pv || tt_was_pv;
+
         int raw_eval = TT_NO_EVAL;
         int stand_pat = 0;
         int best_score = -INF;
@@ -610,7 +724,7 @@ namespace Search {
             int corr = td.pawn_corr_hist[board.side_to_move][board.pawn_key & 16383]
                      + td.non_pawn_corr_hist[board.side_to_move][WHITE][board.non_pawn_key[WHITE] & 16383]
                      + td.non_pawn_corr_hist[board.side_to_move][BLACK][board.non_pawn_key[BLACK] & 16383];
-            stand_pat = std::clamp(raw_eval + corr / 128, -TB_WIN_SCORE + 300, TB_WIN_SCORE - 300);
+            stand_pat = std::clamp(raw_eval + corr / 192, -TB_WIN_SCORE + 300, TB_WIN_SCORE - 300);
             best_score = stand_pat;
             if (stand_pat >= beta) {
                 return stand_pat;
@@ -619,7 +733,11 @@ namespace Search {
         }
 
         MoveList list;
-        MoveGen::generate_pseudo_legal(board, list, in_check ? false : true);
+        if (in_check) {
+            MoveGen::generate_evasions(board, list, false);
+        } else {
+            MoveGen::generate_pseudo_legal(board, list, true);
+        }
         sort_qs_moves(td, board, list, tt_move);
 
         int legal_moves = 0;
@@ -650,7 +768,7 @@ namespace Search {
                 if (stand_pat + delta_margin <= alpha) {
                     continue;
                 }
-                if (is_capture && see(board, m) < 0) {
+                if (is_capture && !see_ge(board, m, 0)) {
                     continue;
                 }
             }
@@ -681,7 +799,7 @@ namespace Search {
         }
         
         if (in_check && legal_moves == 0) {
-            TT.store(board.hash_key, 0, score_to_tt(-MATE + ply, ply), TT_EXACT, 0, TT_NO_EVAL);
+            TT.store(board.hash_key, 0, score_to_tt(-MATE + ply, ply), TT_EXACT, 0, TT_NO_EVAL, tt_pv);
             return -MATE + ply;
         }
 
@@ -690,7 +808,7 @@ namespace Search {
         else if (best_score >= beta) flag = TT_BETA;
 
         if (in_check || best_move != 0) {
-            TT.store(board.hash_key, 0, score_to_tt(best_score, ply), flag, best_move, in_check ? TT_NO_EVAL : raw_eval);
+            TT.store(board.hash_key, 0, score_to_tt(best_score, ply), flag, best_move, in_check ? TT_NO_EVAL : raw_eval, tt_pv);
         }
         
         return best_score;
@@ -700,9 +818,8 @@ namespace Search {
         td.pv_len[ply] = 0;
 
         td.local_nodes++;
-        if (td.local_nodes >= 1024) {
-            nodes.fetch_add(1024, std::memory_order_relaxed);
-            td.local_nodes = 0;
+        if ((td.local_nodes & 1023) == 0) {
+            td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
             check_time(td.thread_id);
         }
         
@@ -715,7 +832,7 @@ namespace Search {
         if (ply > 0 && is_draw(board, ply)) {
             if (board.half_moves >= 100 && in_check) {
                 MoveList chk_list;
-                MoveGen::generate_pseudo_legal(board, chk_list, false);
+                MoveGen::generate_evasions(board, chk_list, false);
                 bool has_legal = false;
                 for (int i = 0; i < chk_list.count; i++) {
                     board.make_move(chk_list.moves[i]);
@@ -741,17 +858,21 @@ namespace Search {
         uint16_t tt_move = 0;
         int tt_score = 0;
         int tt_eval = TT_NO_EVAL;
-        bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, ply);
+        bool tt_was_pv = false;
+        TTFlag tt_flag = TT_EXACT;
+        bool tt_found = false;
+        bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, ply);
         if (tt_hit && !is_pv) {
             return tt_score;
         }
+        bool tt_pv = is_pv || tt_was_pv;
 
         if (depth <= 0) {
             return quiescence(td, board, alpha, beta, ply);
         }
 
         int piece_count = std::popcount(board.occ());
-        if (excluded_move == 0 && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0 && board.half_moves == 0 && !is_pv) {
+        if (excluded_move == 0 && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0 && board.half_moves == 0 && !is_pv && (!tb_needs_lock || depth >= 2)) {
             uint64_t _white = board.colors[WHITE];
             uint64_t _black = board.colors[BLACK];
             uint64_t _kings = board.pieces[KING] | board.pieces[KING+6];
@@ -796,9 +917,16 @@ namespace Search {
             int corr = td.pawn_corr_hist[board.side_to_move][board.pawn_key & 16383]
                      + td.non_pawn_corr_hist[board.side_to_move][WHITE][board.non_pawn_key[WHITE] & 16383]
                      + td.non_pawn_corr_hist[board.side_to_move][BLACK][board.non_pawn_key[BLACK] & 16383];
-            eval = std::clamp(raw_eval + corr / 128, -TB_WIN_SCORE + 300, TB_WIN_SCORE - 300);
+            eval = std::clamp(raw_eval + corr / 192, -TB_WIN_SCORE + 300, TB_WIN_SCORE - 300);
             td.eval_stack[ply] = eval;
             improving = (ply >= 2 && td.eval_stack[ply - 2] != -INF) && (eval > td.eval_stack[ply - 2]);
+            if (tt_found && !is_mate_score(tt_score)) {
+                if (tt_flag == TT_EXACT ||
+                    (tt_flag == TT_BETA && tt_score > eval) ||
+                    (tt_flag == TT_ALPHA && tt_score < eval)) {
+                    eval = tt_score;
+                }
+            }
         } else {
             td.eval_stack[ply] = -INF;
         }
@@ -812,6 +940,7 @@ namespace Search {
         if (excluded_move == 0 && !is_pv && !in_check && depth <= 6 && !is_mate_score(beta)) {
             int margin = 85 * depth;
             if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 25 * depth;
+            if (tt_pv) margin += 20 * depth;
             if (eval - margin >= beta) {
                 return eval;
             }
@@ -858,12 +987,12 @@ namespace Search {
                 MoveList pc_list;
                 MoveGen::generate_pseudo_legal(board, pc_list, true);
                 sort_qs_moves(td, board, pc_list, tt_move);
-                int see_thresh = r_beta - eval;
-                if (NNUE::is_enabled() && see_thresh > 0) see_thresh = see_thresh * 2 / 3;
+                int see_thresh = std::max(1, r_beta - eval);
+                if (NNUE::is_enabled()) see_thresh = std::max(1, see_thresh * 2 / 3);
                 for (int i = 0; i < pc_list.count; i++) {
                     Move pm = pc_list.moves[i];
                     if (pm.flags() >= N_PROMO && pm.flags() < N_PROMO_CAP && pm.flags() != Q_PROMO) continue;
-                    if (see(board, pm) < see_thresh) continue;
+                    if (!see_ge(board, pm, see_thresh)) continue;
                     Piece mp = board.piece_on(pm.from());
                     board.make_move(pm);
                     if (board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE)) {
@@ -879,7 +1008,7 @@ namespace Search {
                     board.unmake_move(pm);
                     if (should_abort(td)) return 0;
                     if (pc_score >= r_beta) {
-                        TT.store(board.hash_key, depth - 3, score_to_tt(r_beta, ply), TT_BETA, pm.move, raw_eval);
+                        TT.store(board.hash_key, depth - 3, score_to_tt(r_beta, ply), TT_BETA, pm.move, raw_eval, tt_pv);
                         return r_beta;
                     }
                 }
@@ -910,16 +1039,16 @@ namespace Search {
                         if (!is_pv && s_res < s_beta - std::min(100, 2 * depth) && ply < root_depth + 4) {
                             singular_extension = 2; // Double extension
                         }
-                    } else if (s_res >= beta && !is_mate_score(s_res)) {
+                    } else if (!is_pv && s_res >= beta && !is_mate_score(s_res)) {
                         return s_res;
-                    } else if (s_score >= beta) {
+                    } else if (!is_pv && s_score >= beta) {
                         singular_extension = -1; // Negative extension
                     }
                 }
             }
         }
 
-        MovePicker picker(td, board, tt_move, ply);
+        MovePicker picker(td, board, tt_move, ply, in_check);
         bool tt_is_capture = false;
         if (tt_move != 0) {
             Move tm(tt_move);
@@ -954,19 +1083,21 @@ namespace Search {
                     if (depth <= 5) {
                         int lmp_threshold = (3 + depth * depth) / (improving ? 1 : 2);
                         if (improving && improving_bonus_on.load(std::memory_order_relaxed)) lmp_threshold += 2 + depth;
+                        if (tt_pv) lmp_threshold += 2 + depth;
                         if (quiet_moves > lmp_threshold) continue;
 
                         int futility_margin = 90 * depth;
                         if (improving && improving_bonus_on.load(std::memory_order_relaxed)) futility_margin += 60;
+                        if (tt_pv) futility_margin += 40 * depth;
                         if (eval + futility_margin <= alpha) continue;
                     }
                     if (depth <= 4) {
                         int hist = get_quiet_history(td, board, m, ply);
                         if (hist < -4000 * depth) continue;
-                        if (see(board, m) < -50 * depth) continue;
+                        if (!see_ge(board, m, -50 * depth)) continue;
                     }
-                } else if (is_capture && depth <= 6 && picker.stage != MovePicker::STAGE_GOOD_CAPTURES) {
-                    if (see(board, m) < -110 * depth) continue;
+                } else if (is_capture && depth <= 6 && picker.stage_yielded != MovePicker::STAGE_TT && picker.stage_yielded != MovePicker::STAGE_GOOD_CAPTURES) {
+                    if (!see_ge(board, m, -110 * depth)) continue;
                 }
             }
 
@@ -979,8 +1110,8 @@ namespace Search {
                 move_cap_hist = td.capture_history[cap_att][m.to()][piece_type(cap_vic)];
             }
             bool check_ext_ok = gives_check && (is_pv || (non_pv_check_ext.load(std::memory_order_relaxed) &&
-                (picker.stage == MovePicker::STAGE_GOOD_CAPTURES || see(board, m) >= 0)));
-            bool is_bad_cap = is_capture && (picker.stage == MovePicker::STAGE_BAD_CAPTURES || move_cap_hist < 0);
+                ((picker.stage_yielded == MovePicker::STAGE_GOOD_CAPTURES) || see_ge(board, m, 0))));
+            bool is_bad_cap = is_capture && (picker.stage_yielded == MovePicker::STAGE_BAD_CAPTURES || move_cap_hist < 0);
 
             Piece moved_piece = board.piece_on(m.from());
             board.make_move(m);
@@ -1020,6 +1151,7 @@ namespace Search {
                 captures_searched[num_captures_searched++] = m.move;
             }
 
+            uint64_t nodes_before = (ply == 0 && td.thread_id == 0) ? td.local_nodes : 0;
             int score;
             
             if (legal_moves == 1) {
@@ -1033,6 +1165,7 @@ namespace Search {
                             R++;
                             if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) R++;
                         }
+                        if (tt_pv) R--;
                         if (cut_node) R += 2;
                         if (tt_is_capture) R++;
                         if (m.move == td.killer_moves[ply][1] || m.move == picker.cm) R--;
@@ -1043,6 +1176,7 @@ namespace Search {
                     } else if (is_bad_cap) {
                         R = LMR[std::min(63, depth)][std::min(63, legal_moves)] / 2;
                         if (!is_pv) R++;
+                        if (tt_pv) R--;
                         if (cut_node) R++;
                         R -= std::clamp(move_cap_hist / 4096, -1, 1);
                         int max_r = std::max(0, depth - 2 + extension);
@@ -1063,6 +1197,22 @@ namespace Search {
             }
 
             board.unmake_move(m);
+
+            if (ply == 0 && td.thread_id == 0) {
+                uint64_t move_nodes = td.local_nodes - nodes_before;
+                int idx = -1;
+                for (int ri = 0; ri < td.num_root_moves; ri++) {
+                    if (td.root_moves[ri] == m.move) { idx = ri; break; }
+                }
+                if (idx == -1 && td.num_root_moves < 256) {
+                    idx = td.num_root_moves++;
+                    td.root_moves[idx] = m.move;
+                    td.root_move_nodes[idx] = 0;
+                }
+                if (idx != -1) {
+                    td.root_move_nodes[idx] += move_nodes;
+                }
+            }
 
             if (should_abort(td)) return 0;
 
@@ -1152,7 +1302,7 @@ namespace Search {
         if (legal_moves == 0) {
             if (excluded_move != 0) return alpha;
             int score = in_check ? -MATE + ply : 0;
-            TT.store(board.hash_key, depth, score_to_tt(score, ply), TT_EXACT, 0, in_check ? TT_NO_EVAL : raw_eval);
+            TT.store(board.hash_key, depth, score_to_tt(score, ply), TT_EXACT, 0, in_check ? TT_NO_EVAL : raw_eval, tt_pv);
             return score;
         }
 
@@ -1182,7 +1332,7 @@ namespace Search {
                 }
             }
 
-            TT.store(board.hash_key, depth, score_to_tt(best_score, ply), flag, best_move, in_check ? TT_NO_EVAL : raw_eval);
+            TT.store(board.hash_key, depth, score_to_tt(best_score, ply), flag, best_move, in_check ? TT_NO_EVAL : raw_eval, tt_pv);
         }
 
         return best_score;
@@ -1192,7 +1342,9 @@ namespace Search {
         ThreadData& td = get_thread_data(thread_id);
         td.sel_depth = 0;
         td.local_nodes = 0;
+        td.reported_nodes.store(0, std::memory_order_relaxed);
         td.pv_len[0] = 0;
+        td.best_pv_len = 0;
         td.completed_depth = 0;
         td.best_score = 0;
         td.best_move = 0;
@@ -1236,6 +1388,10 @@ namespace Search {
                 beta = std::min(INF, best_score + delta);
             }
             
+            if (thread_id == 0) {
+                td.num_root_moves = 0;
+            }
+
             int score;
             while (true) {
                 score = negamax(td, thread_board, d, 0, alpha, beta, true, d, false);
@@ -1244,10 +1400,10 @@ namespace Search {
                 
                 if (score <= alpha) {
                     beta = (alpha + beta) / 2;
-                    alpha = std::max(-INF, score - delta);
+                    alpha = (delta >= 400) ? -INF : std::max(-INF, score - delta);
                     if (delta < INF) delta += delta / 2 + 5;
                 } else if (score >= beta) {
-                    beta = std::min(INF, score + delta);
+                    beta = (delta >= 400) ? INF : std::min(INF, score + delta);
                     if (delta < INF) delta += delta / 2 + 5;
                 } else {
                     break;
@@ -1263,12 +1419,20 @@ namespace Search {
                 td.completed_depth = d;
                 td.best_score = best_score;
                 td.best_move = current_best;
+                if (td.pv_len[0] > 0 && td.pv[0][0].move == current_best) {
+                    std::memcpy(td.best_pv, td.pv[0], td.pv_len[0] * sizeof(Move));
+                    td.best_pv_len = td.pv_len[0];
+                } else {
+                    td.best_pv[0] = Move(current_best);
+                    td.best_pv_len = 1;
+                }
             }
 
             if (thread_id == 0) {
+                td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
                 auto now = std::chrono::steady_clock::now();
                 auto elapsed_ms = std::max(1LL, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count());
-                uint64_t total_nodes = nodes.load(std::memory_order_relaxed) + td.local_nodes;
+                uint64_t total_nodes = get_total_nodes();
                 uint64_t nps = (total_nodes * 1000) / elapsed_ms;
                 
                 std::cout << "info depth " << d << " seldepth " << td.sel_depth << " ";
@@ -1282,6 +1446,7 @@ namespace Search {
                 std::cout << " nodes " << total_nodes << " nps " << nps << " time " << elapsed_ms << " pv ";
                 
                 if (current_best != 0) {
+                    bool widened_this_iter = false;
                     if (prev_best_move != 0 && current_best != prev_best_move) {
                         instability_count++;
                         stability_count = 0;
@@ -1290,11 +1455,12 @@ namespace Search {
                             int max_soft = std::min(max_time_ms, std::max(soft_time_ms, soft_time_ms * 5 / 2));
                             int widened = base_soft + soft_time_ms / 2;
                             effective_soft_ms.store(std::min(widened, max_soft), std::memory_order_relaxed);
+                            widened_this_iter = true;
                         }
                     } else {
                         instability_count = 0;
                         stability_count++;
-                        if (d >= 8 && stability_count >= 5 && !is_mate_score(best_score) && max_time_ms > 0) {
+                        if (d >= 8 && stability_count >= 5 && !is_mate_score(best_score) && max_time_ms > 0 && soft_time_ms < max_time_ms) {
                             int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
                             int min_soft = std::max(1, soft_time_ms * 2 / 3);
                             if (base_soft > min_soft) {
@@ -1302,7 +1468,25 @@ namespace Search {
                             }
                         }
                     }
-                    if (d >= 4 && prev_iter_score - best_score > 30 && max_time_ms > 0) {
+                    if (!widened_this_iter && d >= 7 && current_best == prev_best_move && !is_mate_score(best_score) && max_time_ms > 0 && soft_time_ms < max_time_ms) {
+                        uint64_t total_iter_nodes = 0;
+                        uint64_t best_iter_nodes = 0;
+                        for (int ri = 0; ri < td.num_root_moves; ri++) {
+                            total_iter_nodes += td.root_move_nodes[ri];
+                            if (td.root_moves[ri] == current_best) {
+                                best_iter_nodes = td.root_move_nodes[ri];
+                            }
+                        }
+                        if (total_iter_nodes > 0 && best_iter_nodes * 4 > total_iter_nodes * 3) {
+                            int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
+                            int min_soft = std::max(5, soft_time_ms / 2);
+                            int target_soft = std::max(min_soft, soft_time_ms * 65 / 100);
+                            if (base_soft > target_soft) {
+                                effective_soft_ms.store(target_soft, std::memory_order_relaxed);
+                            }
+                        }
+                    }
+                    if (!widened_this_iter && d >= 4 && prev_iter_score - best_score > 30 && max_time_ms > 0) {
                         int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
                         int max_soft = std::min(max_time_ms, std::max(soft_time_ms, soft_time_ms * 5 / 2));
                         int widened = base_soft + soft_time_ms / 2;
@@ -1317,10 +1501,7 @@ namespace Search {
                 std::cout << std::endl;
             }
         }
-        if (td.local_nodes > 0) {
-            nodes.fetch_add(td.local_nodes, std::memory_order_relaxed);
-            td.local_nodes = 0;
-        }
+        td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
     }
 
     void start_search(const Board& board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads, long long node_limit, bool infinite) {
@@ -1365,6 +1546,7 @@ namespace Search {
                 unsigned from = TB_GET_FROM(move);
                 unsigned to = TB_GET_TO(move);
                 if (from != to) {
+                    unsigned wdl = TB_GET_WDL(move);
                     unsigned promotes = TB_GET_PROMOTES(move);
                     uint16_t promo_flag = QUIET;
                     if (promotes == TB_PROMOTES_QUEEN) promo_flag = Q_PROMO;
@@ -1372,9 +1554,54 @@ namespace Search {
                     else if (promotes == TB_PROMOTES_BISHOP) promo_flag = B_PROMO;
                     else if (promotes == TB_PROMOTES_KNIGHT) promo_flag = N_PROMO;
                     Move m(static_cast<Square>(from), static_cast<Square>(to), promo_flag);
-                    std::cout << "info string Syzygy TB hit!" << std::endl;
-                    std::cout << "bestmove " << move_to_uci(m) << std::endl;
-                    return;
+
+                    bool tb_ok = true;
+                    if (wdl == TB_WIN) {
+                        ThreadData& td0 = get_thread_data(0);
+                        td0.thread_board.copy_from(board);
+                        MoveList legal;
+                        MoveGen::generate_pseudo_legal(td0.thread_board, legal, false);
+                        Move matched_move(0);
+                        for (int i = 0; i < legal.count; ++i) {
+                            Move lm = legal.moves[i];
+                            if (lm.from() == static_cast<Square>(from) && lm.to() == static_cast<Square>(to)) {
+                                uint16_t lf = lm.flags();
+                                if (promotes == 0) {
+                                    if (lf < N_PROMO) { matched_move = lm; break; }
+                                } else if (lf >= N_PROMO && (lf & 3) == (promo_flag & 3)) {
+                                    matched_move = lm;
+                                    break;
+                                }
+                            }
+                        }
+                        if (matched_move.move != 0) {
+                            td0.thread_board.make_move(matched_move);
+                            int end = std::max(0, td0.thread_board.state_ply - td0.thread_board.half_moves);
+                            int rep_count = 0;
+                            for (int i = td0.thread_board.state_ply - 2; i >= end; i -= 2) {
+                                if (td0.thread_board.state_history[i].hash == td0.thread_board.hash_key) {
+                                    rep_count++;
+                                    if (rep_count >= 2) {
+                                        tb_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (tb_ok) {
+                        int tb_cp = 0;
+                        if (wdl == TB_WIN) tb_cp = 20000;
+                        else if (wdl == TB_CURSED_WIN) tb_cp = 1;
+                        else if (wdl == TB_BLESSED_LOSS) tb_cp = -1;
+                        else if (wdl == TB_LOSS) tb_cp = -20000;
+                        std::cout << "info string Syzygy TB hit!" << std::endl;
+                        std::cout << "info depth 1 seldepth 1 score cp " << tb_cp
+                                  << " nodes 1 nps 1000 time 1 pv " << move_to_uci(m) << std::endl;
+                        std::cout << "bestmove " << move_to_uci(m) << std::endl;
+                        return;
+                    }
                 }
             }
         }
@@ -1385,19 +1612,27 @@ namespace Search {
 
         // Ensure persistent worker threads exist
         get_thread_data(num_threads - 1);
-        if (num_threads > 1) {
+        {
             std::lock_guard<std::mutex> lk(pool_mutex);
-            for (int i = 1; i < num_threads; i++) {
-                if (!thread_pool[i]->os_thread.joinable()) {
-                    thread_pool[i]->os_thread = std::thread(worker_loop, i);
-                }
+            int n_threads = std::min(num_threads, 128);
+            active_num_threads = n_threads;
+            for (int i = 0; i < n_threads; i++) {
+                active_tds[i] = thread_pool[i].get();
+                active_tds[i]->reported_nodes.store(0, std::memory_order_relaxed);
             }
-            root_board_ptr = &board;
-            root_depth_limit = depth_limit;
-            root_soft_time_ms = soft_time_ms;
-            target_threads = num_threads;
-            active_workers = num_threads - 1;
-            search_gen++;
+            if (num_threads > 1) {
+                for (int i = 1; i < num_threads; i++) {
+                    if (!thread_pool[i]->os_thread.joinable()) {
+                        thread_pool[i]->os_thread = std::thread(worker_loop, i);
+                    }
+                }
+                root_board_ptr = &board;
+                root_depth_limit = depth_limit;
+                root_soft_time_ms = soft_time_ms;
+                target_threads = num_threads;
+                active_workers = num_threads - 1;
+                search_gen++;
+            }
         }
         if (num_threads > 1) {
             cv_start.notify_all();
@@ -1423,66 +1658,79 @@ namespace Search {
         ThreadData& td0 = get_thread_data(0);
         ThreadData* best_td = &td0;
         if (num_threads > 1) {
+            int n_threads = std::min(num_threads, 128);
+            ThreadData* tds[128]{};
+            {
+                std::lock_guard<std::mutex> lk(pool_mutex);
+                for (int i = 0; i < n_threads; i++) {
+                    tds[i] = (i < static_cast<int>(thread_pool.size())) ? thread_pool[i].get() : nullptr;
+                }
+            }
+
             int max_depth = 0;
-            for (int i = 0; i < num_threads; i++) {
-                ThreadData& tdi = get_thread_data(i);
-                if (tdi.completed_depth > max_depth && tdi.best_move != 0) {
-                    max_depth = tdi.completed_depth;
+            for (int i = 0; i < n_threads; i++) {
+                ThreadData* tdi = tds[i];
+                if (tdi && tdi->completed_depth > max_depth && tdi->best_move != 0) {
+                    max_depth = tdi->completed_depth;
                 }
             }
             int min_vote_depth = std::max(1, max_depth - 2);
-
-            int min_score = INF;
-            for (int i = 0; i < num_threads; i++) {
-                ThreadData& tdi = get_thread_data(i);
-                if (tdi.completed_depth >= min_vote_depth && tdi.best_move != 0) {
-                    min_score = std::min(min_score, tdi.best_score);
-                }
+            if (td0.completed_depth > 0 && td0.best_move != 0) {
+                min_vote_depth = std::min(min_vote_depth, td0.completed_depth);
             }
 
+            int min_score = INF;
+            for (int i = 0; i < n_threads; i++) {
+                ThreadData* tdi = tds[i];
+                if (tdi && tdi->completed_depth >= min_vote_depth && tdi->best_move != 0 && tdi->best_score > -MATE + 100) {
+                    min_score = std::min(min_score, tdi->best_score);
+                }
+            }
+            if (min_score == INF) min_score = 0;
+
             long long thread_votes[128]{};
-            for (int i = 0; i < num_threads; i++) {
-                ThreadData& tdi = get_thread_data(i);
-                if (tdi.completed_depth < min_vote_depth || tdi.best_move == 0) continue;
-                for (int j = 0; j < num_threads; j++) {
-                    ThreadData& tdj = get_thread_data(j);
-                    if (tdj.completed_depth >= min_vote_depth && tdj.best_move == tdi.best_move) {
-                        thread_votes[i] += static_cast<long long>(tdj.best_score - min_score + 14) * tdj.completed_depth;
+            for (int i = 0; i < n_threads; i++) {
+                ThreadData* tdi = tds[i];
+                if (!tdi || tdi->completed_depth < min_vote_depth || tdi->best_move == 0 || tdi->best_score <= -MATE + 100) continue;
+                for (int j = 0; j < n_threads; j++) {
+                    ThreadData* tdj = tds[j];
+                    if (tdj && tdj->completed_depth >= min_vote_depth && tdj->best_score > -MATE + 100 && tdj->best_move == tdi->best_move) {
+                        thread_votes[i] += static_cast<long long>(tdj->best_score - min_score + 14) * tdj->completed_depth;
                     }
                 }
             }
 
             best_td = nullptr;
             long long best_vote = -1;
-            for (int i = 0; i < num_threads; i++) {
-                ThreadData& tdi = get_thread_data(i);
-                if (tdi.completed_depth == 0 || tdi.best_move == 0) continue;
-                if (tdi.completed_depth < min_vote_depth && tdi.best_score < MATE - 100) continue;
+            for (int i = 0; i < n_threads; i++) {
+                ThreadData* tdi = tds[i];
+                if (!tdi || tdi->completed_depth == 0 || tdi->best_move == 0) continue;
+                if (tdi->completed_depth < min_vote_depth && tdi->best_score < MATE - 100) continue;
                 if (!best_td) {
-                    best_td = &tdi;
+                    best_td = tdi;
                     best_vote = thread_votes[i];
                     continue;
                 }
                 if (best_td->best_score >= MATE - 100) {
-                    if (tdi.best_score > best_td->best_score) {
-                        best_td = &tdi;
+                    if (tdi->best_score > best_td->best_score) {
+                        best_td = tdi;
                         best_vote = thread_votes[i];
                     }
-                } else if (tdi.best_score >= MATE - 100) {
-                    best_td = &tdi;
+                } else if (tdi->best_score >= MATE - 100) {
+                    best_td = tdi;
                     best_vote = thread_votes[i];
                 } else if (best_td->best_score <= -MATE + 100) {
-                    if (tdi.best_score > best_td->best_score) {
-                        best_td = &tdi;
+                    if (tdi->best_score > best_td->best_score) {
+                        best_td = tdi;
                         best_vote = thread_votes[i];
                     }
-                } else if (tdi.best_score <= -MATE + 100) {
+                } else if (tdi->best_score <= -MATE + 100) {
                     // keep best_td (not getting mated)
                 } else {
                     long long v_new = thread_votes[i];
-                    if (v_new > best_vote || (v_new == best_vote && (tdi.completed_depth > best_td->completed_depth ||
-                        (tdi.completed_depth == best_td->completed_depth && tdi.best_score > best_td->best_score)))) {
-                        best_td = &tdi;
+                    if (v_new > best_vote || (v_new == best_vote && (tdi->completed_depth > best_td->completed_depth ||
+                        (tdi->completed_depth == best_td->completed_depth && tdi->best_score > best_td->best_score)))) {
+                        best_td = tdi;
                         best_vote = v_new;
                     }
                 }
@@ -1493,7 +1741,7 @@ namespace Search {
         if (best_td != &td0 && best_td->best_move != td0.best_move && best_td->completed_depth > 0) {
             auto now = std::chrono::steady_clock::now();
             auto elapsed_ms = std::max(1LL, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count());
-            uint64_t total_nodes = nodes.load(std::memory_order_relaxed);
+            uint64_t total_nodes = get_total_nodes();
             uint64_t nps = (total_nodes * 1000) / elapsed_ms;
             std::cout << "info depth " << best_td->completed_depth << " seldepth " << best_td->sel_depth << " ";
             if (best_td->best_score >= MATE - 100) {
@@ -1504,9 +1752,9 @@ namespace Search {
                 std::cout << "score cp " << best_td->best_score;
             }
             std::cout << " nodes " << total_nodes << " nps " << nps << " time " << elapsed_ms << " pv ";
-            if (best_td->pv_len[0] > 0 && best_td->pv[0][0].move == best_td->best_move) {
-                for (int i = 0; i < best_td->pv_len[0]; i++) {
-                    std::cout << move_to_uci(best_td->pv[0][i]) << " ";
+            if (best_td->best_pv_len > 0 && best_td->best_pv[0].move == best_td->best_move) {
+                for (int i = 0; i < best_td->best_pv_len; i++) {
+                    std::cout << move_to_uci(best_td->best_pv[i]) << " ";
                 }
             } else {
                 std::cout << move_to_uci(Move(best_td->best_move));
@@ -1515,7 +1763,23 @@ namespace Search {
         }
 
         uint16_t best_move = best_td->best_move;
-        if (best_move == 0) best_move = TT.probe_move(board.hash_key);
+        if (best_move == 0) {
+            uint16_t tt_m = TT.probe_move(board.hash_key);
+            if (tt_m != 0) {
+                Board& chk_board = td0.thread_board;
+                MoveList list;
+                MoveGen::generate_pseudo_legal(chk_board, list, false);
+                for (int i = 0; i < list.count; i++) {
+                    if (list.moves[i].move == tt_m) {
+                        chk_board.make_move(list.moves[i]);
+                        bool legal = !chk_board.is_in_check((chk_board.side_to_move == WHITE) ? BLACK : WHITE);
+                        chk_board.unmake_move(list.moves[i]);
+                        if (legal) best_move = tt_m;
+                        break;
+                    }
+                }
+            }
+        }
         
         if (best_move == 0) {
             Board& fb_board = td0.thread_board;
@@ -1549,7 +1813,11 @@ namespace Search {
         if (depth == 0) return 1ULL;
         
         MoveList list;
-        MoveGen::generate_pseudo_legal(board, list, false);
+        if (board.is_in_check(board.side_to_move)) {
+            MoveGen::generate_evasions(board, list, false);
+        } else {
+            MoveGen::generate_pseudo_legal(board, list, false);
+        }
         
         uint64_t total = 0;
         for (int i = 0; i < list.count; i++) {

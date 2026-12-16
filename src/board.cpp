@@ -52,6 +52,19 @@ void Board::remove_piece_value(Piece p, Square sq) {
     else if (pt == QUEEN) game_phase -= 4;
 }
 
+void Board::recompute_hce() {
+    mg_val[WHITE] = mg_val[BLACK] = 0;
+    eg_val[WHITE] = eg_val[BLACK] = 0;
+    game_phase = 0;
+    for (int p = 0; p < 12; p++) {
+        U64 bb = pieces[p];
+        while (bb) {
+            int sq = pop_lsb(bb);
+            add_piece_value(static_cast<Piece>(p), static_cast<Square>(sq));
+        }
+    }
+}
+
 void Board::compute_hash() {
     hash_key = 0;
     pawn_key = 0;
@@ -272,6 +285,9 @@ void Board::copy_from(const Board& src) {
     if (src.state_ply > 0) {
         std::copy_n(src.state_history.data(), src.state_ply, state_history.data());
     }
+    for (int i = 0; i < src.state_ply; ++i) {
+        accum_history[i].gen = 0;
+    }
     if (src.accum_history[src.state_ply].gen == NNUE::current_generation()) {
         accum_history[src.state_ply] = src.accum_history[src.state_ply];
     } else {
@@ -351,6 +367,7 @@ void Board::make_move(Move m) {
     }
 
     state_history[hist_idx].captured = captured;
+    const bool use_nnue = NNUE::is_enabled();
     
     // Remove piece from source
     clear_bit(pieces[p], from);
@@ -359,7 +376,7 @@ void Board::make_move(Move m) {
     update_hash_piece(p, from);
     if (piece_type(p) == PAWN) pawn_key ^= Zobrist::piece_keys[p][from];
     else non_pawn_key[us] ^= Zobrist::piece_keys[p][from];
-    remove_piece_value(p, from);
+    if (!use_nnue) remove_piece_value(p, from);
     mailbox[from] = EMPTY_PIECE;
     dp.sub[dp.num_sub++] = {static_cast<uint8_t>(p), static_cast<uint8_t>(from)};
 
@@ -371,7 +388,7 @@ void Board::make_move(Move m) {
         update_hash_piece(captured, to);
         if (piece_type(captured) == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
         else non_pawn_key[them] ^= Zobrist::piece_keys[captured][to];
-        remove_piece_value(captured, to);
+        if (!use_nnue) remove_piece_value(captured, to);
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(captured), static_cast<uint8_t>(to)};
     }
 
@@ -384,7 +401,7 @@ void Board::make_move(Move m) {
         clear_bit(colors[BOTH], cap_sq);
         update_hash_piece(cap_p, cap_sq);
         pawn_key ^= Zobrist::piece_keys[cap_p][cap_sq]; // cap_p is always a pawn
-        remove_piece_value(cap_p, cap_sq);
+        if (!use_nnue) remove_piece_value(cap_p, cap_sq);
         mailbox[cap_sq] = EMPTY_PIECE;
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(cap_p), static_cast<uint8_t>(cap_sq)};
     }
@@ -404,7 +421,7 @@ void Board::make_move(Move m) {
     update_hash_piece(place_piece, to);
     if (piece_type(place_piece) == PAWN) pawn_key ^= Zobrist::piece_keys[place_piece][to];
     else non_pawn_key[us] ^= Zobrist::piece_keys[place_piece][to];
-    add_piece_value(place_piece, to);
+    if (!use_nnue) add_piece_value(place_piece, to);
     mailbox[to] = place_piece;
     dp.add[dp.num_add++] = {static_cast<uint8_t>(place_piece), static_cast<uint8_t>(to)};
 
@@ -417,7 +434,7 @@ void Board::make_move(Move m) {
         set_bit(pieces[r], r_to); set_bit(colors[us], r_to); set_bit(colors[BOTH], r_to);
         update_hash_piece(r, r_from); update_hash_piece(r, r_to);
         non_pawn_key[us] ^= Zobrist::piece_keys[r][r_from] ^ Zobrist::piece_keys[r][r_to];
-        remove_piece_value(r, r_from); add_piece_value(r, r_to);
+        if (!use_nnue) { remove_piece_value(r, r_from); add_piece_value(r, r_to); }
         mailbox[r_from] = EMPTY_PIECE; mailbox[r_to] = r;
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_from)};
         dp.add[dp.num_add++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_to)};
@@ -429,7 +446,7 @@ void Board::make_move(Move m) {
         set_bit(pieces[r], r_to); set_bit(colors[us], r_to); set_bit(colors[BOTH], r_to);
         update_hash_piece(r, r_from); update_hash_piece(r, r_to);
         non_pawn_key[us] ^= Zobrist::piece_keys[r][r_from] ^ Zobrist::piece_keys[r][r_to];
-        remove_piece_value(r, r_from); add_piece_value(r, r_to);
+        if (!use_nnue) { remove_piece_value(r, r_from); add_piece_value(r, r_to); }
         mailbox[r_from] = EMPTY_PIECE; mailbox[r_to] = r;
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_from)};
         dp.add[dp.num_add++] = {static_cast<uint8_t>(r), static_cast<uint8_t>(r_to)};
@@ -579,7 +596,6 @@ void Board::make_null_move() {
     }
     hash_key ^= Zobrist::side_key;
     side_to_move = (side_to_move == WHITE) ? BLACK : WHITE;
-    half_moves++;
     state_ply++;
 }
 
@@ -613,9 +629,19 @@ bool Board::gives_check(Move m) const {
     U64 from_bb = 1ULL << from;
     U64 to_bb = 1ULL << to;
     U64 occ_after = (colors[BOTH] ^ from_bb) | to_bb;
+    U64 r_from_bb = 0;
+    U64 r_to_bb = 0;
     if (flags == EP_CAPTURE) {
         Square cap_sq = (us == WHITE) ? static_cast<Square>(to - 8) : static_cast<Square>(to + 8);
         occ_after &= ~(1ULL << cap_sq);
+    } else if (flags == KING_CASTLE) {
+        r_from_bb = 1ULL << ((us == WHITE) ? H1 : H8);
+        r_to_bb   = 1ULL << ((us == WHITE) ? F1 : F8);
+        occ_after = (occ_after & ~r_from_bb) | r_to_bb;
+    } else if (flags == QUEEN_CASTLE) {
+        r_from_bb = 1ULL << ((us == WHITE) ? A1 : A8);
+        r_to_bb   = 1ULL << ((us == WHITE) ? D1 : D8);
+        occ_after = (occ_after & ~r_from_bb) | r_to_bb;
     }
 
     switch (pt) {
@@ -641,18 +667,111 @@ bool Board::gives_check(Move m) const {
     U64 b_sliders = (pieces[(us == WHITE) ? W_BISHOP : B_BISHOP] | pieces[(us == WHITE) ? W_QUEEN : B_QUEEN]) & ~from_bb;
     if (b_sliders && (Magic::get_bishop_attacks(ksq, occ_after) & b_sliders)) return true;
 
-    U64 r_sliders = (pieces[(us == WHITE) ? W_ROOK : B_ROOK] | pieces[(us == WHITE) ? W_QUEEN : B_QUEEN]) & ~from_bb;
+    U64 r_sliders = ((pieces[(us == WHITE) ? W_ROOK : B_ROOK] | pieces[(us == WHITE) ? W_QUEEN : B_QUEEN]) & ~from_bb & ~r_from_bb) | r_to_bb;
     if (r_sliders && (Magic::get_rook_attacks(ksq, occ_after) & r_sliders)) return true;
 
-    if (flags == KING_CASTLE) {
-        Square r_to = (us == WHITE) ? F1 : F8;
-        if (Magic::get_rook_attacks(ksq, occ_after) & (1ULL << r_to)) return true;
-    } else if (flags == QUEEN_CASTLE) {
-        Square r_to = (us == WHITE) ? D1 : D8;
-        if (Magic::get_rook_attacks(ksq, occ_after) & (1ULL << r_to)) return true;
+    return false;
+}
+
+bool Board::is_pseudo_legal(uint16_t move_bits) const {
+    if (move_bits == 0) return false;
+    Move m(move_bits);
+    Square from = m.from();
+    Square to = m.to();
+    if (from == to) return false;
+
+    Piece p = piece_on(from);
+    if (p == EMPTY_PIECE) return false;
+    Color us = side_to_move;
+    if (piece_color(p) != us) return false;
+
+    Piece target = piece_on(to);
+    if (target != EMPTY_PIECE && piece_color(target) == us) return false;
+
+    uint16_t flags = m.flags();
+    PieceType pt = piece_type(p);
+
+    if (pt == PAWN) {
+        Color them = (us == WHITE) ? BLACK : WHITE;
+        int push_dir = (us == WHITE) ? 8 : -8;
+        int to_rank = to / 8;
+        bool is_promo_rank = (us == WHITE) ? (to_rank == 7) : (to_rank == 0);
+
+        if (flags == QUIET) {
+            return target == EMPTY_PIECE && !is_promo_rank &&
+                   static_cast<int>(to) == static_cast<int>(from) + push_dir;
+        }
+        if (flags == DOUBLE_PAWN) {
+            int from_rank = from / 8;
+            if (target != EMPTY_PIECE) return false;
+            if (us == WHITE && from_rank != 1) return false;
+            if (us == BLACK && from_rank != 6) return false;
+            if (static_cast<int>(to) != static_cast<int>(from) + 2 * push_dir) return false;
+            return piece_on(static_cast<Square>(static_cast<int>(from) + push_dir)) == EMPTY_PIECE;
+        }
+        if (flags == CAPTURE) {
+            return target != EMPTY_PIECE && !is_promo_rank &&
+                   (Bitboards::PawnAttacks[us][from] & (1ULL << to)) != 0;
+        }
+        if (flags == EP_CAPTURE) {
+            if (to != en_passant || target != EMPTY_PIECE) return false;
+            if (!(Bitboards::PawnAttacks[us][from] & (1ULL << to))) return false;
+            Square ep_pawn_sq = static_cast<Square>(static_cast<int>(to) - push_dir);
+            return piece_on(ep_pawn_sq) == (them == WHITE ? W_PAWN : B_PAWN);
+        }
+        if (flags >= N_PROMO && flags <= Q_PROMO) {
+            return target == EMPTY_PIECE && is_promo_rank &&
+                   static_cast<int>(to) == static_cast<int>(from) + push_dir;
+        }
+        if (flags >= N_PROMO_CAP && flags <= Q_PROMO_CAP) {
+            return target != EMPTY_PIECE && is_promo_rank &&
+                   (Bitboards::PawnAttacks[us][from] & (1ULL << to)) != 0;
+        }
+        return false;
     }
 
-    return false;
+    if (flags == KING_CASTLE) {
+        if (pt != KING) return false;
+        if (us == WHITE) {
+            return from == E1 && to == G1 && (castle_rights & WK) &&
+                   piece_on(H1) == W_ROOK &&
+                   !get_bit(occ(), F1) && !get_bit(occ(), G1) &&
+                   !is_in_check(WHITE) && !is_attacked(F1, BLACK) && !is_attacked(G1, BLACK);
+        } else {
+            return from == E8 && to == G8 && (castle_rights & BK) &&
+                   piece_on(H8) == B_ROOK &&
+                   !get_bit(occ(), F8) && !get_bit(occ(), G8) &&
+                   !is_in_check(BLACK) && !is_attacked(F8, WHITE) && !is_attacked(G8, WHITE);
+        }
+    }
+    if (flags == QUEEN_CASTLE) {
+        if (pt != KING) return false;
+        if (us == WHITE) {
+            return from == E1 && to == C1 && (castle_rights & WQ) &&
+                   piece_on(A1) == W_ROOK &&
+                   !get_bit(occ(), D1) && !get_bit(occ(), C1) && !get_bit(occ(), B1) &&
+                   !is_in_check(WHITE) && !is_attacked(D1, BLACK) && !is_attacked(C1, BLACK);
+        } else {
+            return from == E8 && to == C8 && (castle_rights & BQ) &&
+                   piece_on(A8) == B_ROOK &&
+                   !get_bit(occ(), D8) && !get_bit(occ(), C8) && !get_bit(occ(), B8) &&
+                   !is_in_check(BLACK) && !is_attacked(D8, WHITE) && !is_attacked(C8, WHITE);
+        }
+    }
+
+    if (flags == QUIET && target != EMPTY_PIECE) return false;
+    if (flags == CAPTURE && target == EMPTY_PIECE) return false;
+    if (flags != QUIET && flags != CAPTURE) return false;
+
+    U64 to_bb = 1ULL << to;
+    switch (pt) {
+        case KNIGHT: return (Bitboards::KnightAttacks[from] & to_bb) != 0;
+        case BISHOP: return (Magic::get_bishop_attacks(from, occ()) & to_bb) != 0;
+        case ROOK:   return (Magic::get_rook_attacks(from, occ()) & to_bb) != 0;
+        case QUEEN:  return (Magic::get_queen_attacks(from, occ()) & to_bb) != 0;
+        case KING:   return (Bitboards::KingAttacks[from] & to_bb) != 0;
+        default:     return false;
+    }
 }
 
 void Board::print() const {

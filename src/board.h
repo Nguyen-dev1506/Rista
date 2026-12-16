@@ -86,10 +86,12 @@ public:
     void update_hash_piece(Piece p, Square sq);
     void add_piece_value(Piece p, Square sq);
     void remove_piece_value(Piece p, Square sq);
+    void recompute_hce();
 
     bool is_in_check(Color c) const;
     bool is_attacked(Square sq, Color attacker) const;
     bool gives_check(Move m) const;
+    bool is_pseudo_legal(uint16_t move_bits) const;
 };
 
 #endif

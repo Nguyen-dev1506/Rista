@@ -293,7 +293,11 @@ namespace Eval {
 
         if (NNUE::is_enabled()) {
             board.ensure_accumulator();
-            return NNUE::evaluate(board, board.accum_history[board.state_ply]);
+            int nnue_eval = NNUE::evaluate(board, board.accum_history[board.state_ply]);
+            if (board.half_moves > 10) {
+                nnue_eval = nnue_eval * (200 - std::min(board.half_moves, 100)) / 200;
+            }
+            return nnue_eval;
         }
 
         int mg[2] = {board.mg_val[WHITE], board.mg_val[BLACK]};
