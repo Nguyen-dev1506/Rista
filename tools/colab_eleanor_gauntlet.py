@@ -161,7 +161,7 @@ def ensure_fastchess(work_dir: Path) -> Path:
     nproc = max(1, os.cpu_count() or 2)
     print(f"[Setup] Building fastchess (-j{nproc})...")
     run_quiet(
-        ["make", "-C", "app", "BINARY_PATH=../../", f"-j{nproc}"],
+        ["make", "-C", "app", "BINARY_PATH=../", f"-j{nproc}"],
         cwd=fc_dir,
         label="Build fastchess",
     )
