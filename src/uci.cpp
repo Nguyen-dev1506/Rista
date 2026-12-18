@@ -77,7 +77,7 @@ namespace UCI {
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 5.1" << std::endl;
+                std::cout << "id name Rista 5.2" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -296,9 +296,10 @@ namespace UCI {
                         } else {
                             int moves_left = (movestogo > 0) ? movestogo : 28;
                             int base_time = my_time / moves_left + (my_inc * 7 / 10);
-                            int reserve = std::max(100, my_time / 10) + move_overhead;
+                            int reserve = std::min(my_time / 4, std::max(20, my_time / 10)) + move_overhead;
                             int available = std::max(1, my_time - reserve);
-                            soft_time = std::clamp(base_time, 1, std::max(1, available / 2));
+                            int soft_cap = (movestogo > 0 && movestogo <= 2) ? available : std::max(1, available / 2);
+                            soft_time = std::clamp(base_time, 1, soft_cap);
                             time = std::clamp(base_time * 3, 1, available);
                         }
                     } else if (has_wtime || has_btime) {

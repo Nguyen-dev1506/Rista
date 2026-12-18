@@ -817,6 +817,10 @@ namespace Search {
     int negamax(ThreadData& td, Board& board, int depth, int ply, int alpha, int beta, bool do_null, int root_depth, bool cut_node, uint16_t excluded_move = 0) {
         td.pv_len[ply] = 0;
 
+        if (depth <= 0) {
+            return quiescence(td, board, alpha, beta, ply);
+        }
+
         td.local_nodes++;
         if ((td.local_nodes & 1023) == 0) {
             td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
@@ -866,10 +870,6 @@ namespace Search {
             return tt_score;
         }
         bool tt_pv = is_pv || tt_was_pv;
-
-        if (depth <= 0) {
-            return quiescence(td, board, alpha, beta, ply);
-        }
 
         int piece_count = std::popcount(board.occ());
         if (excluded_move == 0 && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0 && board.half_moves == 0 && !is_pv && (!tb_needs_lock || depth >= 2)) {

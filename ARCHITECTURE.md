@@ -1,4 +1,4 @@
-# Rista Architecture (`Rista 5.1` / `Rista_beta_3.7`)
+# Rista Architecture (`Rista 5.2` / `Rista_beta_3.7`)
 
 Rista is a C++20 UCI chess engine with Lazy SMP multithreading, an AVX2 SCReLU NNUE evaluation (`(768 * 8 -> 512)x2 -> 8`), a fallback Hand-Crafted Evaluation (HCE), Polyglot opening book support, and Syzygy endgame tablebase probing via Fathom.
 
@@ -114,6 +114,10 @@ Each worker thread owns an isolated `ThreadData` instance in `thread_pool`:
    `make_move()` only records `DirtyPiece` deltas and zeroes `accum_history[state_ply + 1].gen`. Callers **must** invoke `board.ensure_accumulator()` (as `Eval::evaluate()` does) before `NNUE::evaluate()` so lazy incremental updates or `FinnyTable` refreshes are materialized for the current `NNUE::current_generation()`.
 5. **`TT::store()` Depth-0 Protection (`src/tt.cpp`)**:
    When `same_key` matches an existing entry with `e_depth > clamped_depth`, if `clamped_depth == 0` (quiescence search), `TT::store()` returns immediately without overwriting score, eval, move, or flags—protecting main-search entries from being polluted by qsearch writes.
+6. **`Rista 5.2` Early `quiescence()` Dispatch (`src/search.cpp`)**:
+   `negamax()` dispatches to `quiescence()` immediately after `td.pv_len[ply] = 0` when `depth <= 0`, avoiding duplicate `local_nodes++`, `is_in_check()`, `is_draw()`, and `TT.probe()` work at horizon nodes.
+7. **`Rista 5.2` Low-Time Clock Allocation (`src/uci.cpp`)**:
+   `reserve` is capped at `min(my_time / 4, max(20, my_time / 10)) + move_overhead` so low-time positions (`<= 130 ms`) with increment still use increment instead of collapsing to `1 ms`, and `movestogo <= 2` allows `soft_time` up to `available`.
 
 ---
 
