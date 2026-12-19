@@ -1,0 +1,41 @@
+# Rista Development Log (`DEVLOG.md`)
+
+Engineering changelog, milestone benchmarks, and operational post-mortems for **Rista Chess Engine**, maintained to preserve institutional memory and prevent recurring regressions.
+
+---
+
+## 1. Version & Architecture Progression (`1.0` → `6.0`)
+
+| Version / Branch | Date | Core Architecture & Changes | Verified Benchmarks / Elo |
+| :--- | :--- | :--- | :--- |
+| **Rista 1.0** (`1c7e386`) | `2026-07-08` | 10×12 mailbox (`int pieces[120]`), material + PST evaluation, fixed `depth = 5` search without UCI clock management. | Defeated Sunfish (~1,900–2,000 Elo). Later defeated by Rista 5.2 giving full Rook odds: `88.5%` (`+78 -1 =21`, `1+0.05`, 1t). |
+| **Rista 3.8** (`v3.8-phase4-tuned`) | `2026-11` | 64-bit bitboards, Magic Bitboards, tuned Tapered HCE (MG/EG), `PawnEntry` hash table, insufficient-material draw detection (`KvK`, `KvKN`, `KNNvK`). | ~2,830+ Elo (HCE era). |
+| **Rista 4.0 → 5.1** | `2026-12-02` → `12-17` | Transitioned to AVX2 SCReLU NNUE `(768*8 -> 512) x 2 -> 8`, Finny Table, Lazy SMP multithreading. | Cumulative `4.0 → 5.1` gain: **`+96.69 Elo`** (`+50.37` + `+22.96` + `+23.36`, `1+0.02`, 1t). Listed on **CCI P-Core**: STC `3202`, LTC `3371`, VLTC `3455`. |
+| **Rista 5.2** (`main`) | `2026-12-18` | Patch 1 (`Early quiescence`, `+2.78 Elo`) + Patch 2 (`Low-time reserve <= 130 ms`, `+19.13 Elo`, `LOS 99.84%`); `uci_torture_test.py` `10/10`. | Defeated **Eleanor 4.1** (`+32.8 ± 15.5 Elo` over 1,000 games), estimated **`~3622 CCRL Elo`**. |
+| **Rista 6.0** (`main`, `v6.0`) | `2026-12-19` | Upgraded NNUE to **v5 `(768*8 -> 768) x 2 -> 8` SCReLU** (`9,463,312` bytes); trained on `1B` S2 positions (`200` superbatches) on Colab NVIDIA L4 (`~2.85M pos/sec`). | **PASS SPRT `[0, 10]`** vs `Rista 5.2`: **`+26.36 ± 13.56 Elo`** (`964` games: `277W-204L-483D`, `53.79%`, `LOS 99.99%`, `LLR +2.98`); `uci_torture_test.py` `10/10`; est. **`~3648 CCRL Elo`**. |
+
+---
+
+## 2. Operational Post-Mortems & Guardrails
+
+1. **Branch Isolation & Statistical Rigor (No Small-Sample Merges):**
+   - *Incident:* Early releases (`3.9 → 4.0`) relied on ~40-game sanity checks.
+   - *Guardrail:* Never modify `main` directly for experimental changes. Develop on isolated branches (e.g., `rista-6-test`), pass `uci_torture_test.py` (`10/10`), and validate via `fastchess` SPRT (`UHO_Lichess_4852_v1.epd`, ~1,000+ games). Reject failing patches immediately (e.g., *5.2 Patch 3* stopped at 798 games, `-4.79 Elo`, `LLR -0.87`).
+
+2. **`fastchess` Linux Build Target (`BINARY_PATH`):**
+   - *Incident:* Building `Disservin/fastchess` with `make -C app BINARY_PATH=../../` failed at link time (`/usr/bin/ld: cannot open output file ../..//fastchess: Is a directory`).
+   - *Guardrail:* Always build with `make -C app BINARY_PATH=../ -j$(nproc)`.
+
+3. **Kaggle Notebook Stdout Buffering (`%%bash` vs. Python):**
+   - *Incident:* Running long-lived builds and `fastchess` SPRT inside a `%%bash` cell caused Kaggle to buffer all stdout silently for 5+ minutes with zero live progress.
+   - *Guardrail:* Always orchestrate Kaggle SPRT runs from a **pure Python cell** with `GIT_TERMINAL_PROMPT=0`, `print(..., flush=True)`, `subprocess.Popen(..., bufsize=1)`, and `-ratinginterval 4` (or `10`).
+
+4. **Colab Checkpoint & `.nnue` Verification Before Teardown:**
+   - *Incident:* During the 200-superbatch NNUE v5 training run, `bullet` wrote all 20 checkpoints (`rista_768_k8_b8-10..200/quantised.bin`), but automatic Drive `exports/` sync skipped them due to a `REQUIRED_CKPT_FILES` mismatch.
+   - *Guardrail:* Always verify the quantized `.nnue` exports (`9,463,312` bytes) are present on Google Drive or downloaded locally **before** terminating the GPU runtime.
+
+5. **NNUE Quantization & `EVAL_SCALE` Alignment:**
+   - *Invariant:* `bullet` trains with `EVAL_SCALE = 400.0`, whereas C++ inference evaluates with `EVAL_SCALE = 100` (`QA = 255`, `QB = 64`). Never alter `EVAL_SCALE` in isolation without re-tuning all search margins (RFP, futility, aspiration windows).
+
+6. **Synchronized C++ & NNUE Architecture Updates:**
+   - *Guardrail:* Any change to hidden layer width or bucket layout must update `NNUE::HIDDEN_SIZE` (`src/nnue.h`), `RAW_NET_BYTES` / `.incbin` (`src/nnue.cpp`), and default `EvalFile` (`src/uci.cpp`) in lockstep.

@@ -21,7 +21,7 @@ namespace NNUE {
     alignas(64) static int16_t l1b[NUM_BUCKETS] = {};
 
     static constexpr std::size_t RAW_NET_BYTES =
-        sizeof(l0w) + sizeof(l0b) + sizeof(l1w) + sizeof(l1b); // 6,308,880 bytes
+        sizeof(l0w) + sizeof(l0b) + sizeof(l1w) + sizeof(l1b); // 9,463,312 bytes
 
     static inline int feature_idx(Color perspective, int bucket, int hm,
                                   Color pc, PieceType pt, Square sq) {
@@ -80,7 +80,7 @@ namespace NNUE {
         ".balign 64\n"
         ".globl g_embedded_nnue_start\n"
         "g_embedded_nnue_start:\n"
-        ".incbin \"rista_512_k8_b8.nnue\"\n"
+        ".incbin \"rista_768_k8_b8.nnue\"\n"
         ".globl g_embedded_nnue_end\n"
         "g_embedded_nnue_end:\n"
         ".text\n"
@@ -88,7 +88,7 @@ namespace NNUE {
 
     bool init_embedded() {
         std::size_t size = static_cast<std::size_t>(g_embedded_nnue_end - g_embedded_nnue_start);
-        return init_memory(g_embedded_nnue_start, size, "<embedded rista_512_k8_b8.nnue>");
+        return init_memory(g_embedded_nnue_start, size, "<embedded rista_768_k8_b8.nnue>");
     }
 #else
     bool init_embedded() {

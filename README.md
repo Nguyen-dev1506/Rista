@@ -8,20 +8,20 @@ Rista is a UCI chess engine written in C++20. I started working on it for fun be
 - Lazy SMP multi-threading with a persistent thread pool
 - Principal Variation Search (PVS) with Null Move Pruning, LMR, Futility Pruning, ProbCut, and Singular Extensions
 - Staged move ordering with 4-way atomic Transposition Table, Killer moves, History, and Correction History
-- AVX2 NNUE evaluation with `(768 -> 512) x 2 -> 8` SCReLU architecture and 8 material output buckets (`rista_512_b8.nnue`), plus a classic HCE fallback
+- AVX2 NNUE evaluation with `(768 * 8 -> 768) x 2 -> 8` SCReLU architecture, mirrored king buckets, and 8 material output buckets (`rista_768_k8_b8.nnue`), plus a classic HCE fallback
 - Syzygy tablebase probing via Fathom
 
 ## Building
 
 Requires a C++20 compiler with AVX2 support (such as `g++` via MinGW/MSYS2 or Linux).
 
-Build with external NNUE (`rista_512_b8.nnue` placed next to the executable):
+Build with external NNUE (`rista_768_k8_b8.nnue` placed next to the executable):
 
 ```bash
 make
 ```
 
-Build a standalone executable with `rista_512_b8.nnue` embedded inside:
+Build a standalone executable with `rista_768_k8_b8.nnue` embedded inside:
 
 ```bash
 make clean && make EMBED_NNUE=1
@@ -33,13 +33,13 @@ make clean && make EMBED_NNUE=1
 - `Threads` (1 - 128, default `1`)
 - `Move Overhead` (0 - 1000 ms, default `30`)
 - `Use NNUE` (default `true` when loaded)
-- `EvalFile` (path to external `.nnue` file, default `rista_512_b8.nnue`)
+- `EvalFile` (path to external `.nnue` file, default `rista_768_k8_b8.nnue`)
 - `SyzygyPath` (path to Syzygy tablebases)
 - `OwnBook` (default `true`)
 
 ## Credits
 
-- [Bullet](https://github.com/jw1912/bullet) for NNUE training (`tools/colab_bullet_train_v2.py`)
+- [Bullet](https://github.com/jw1912/bullet) for NNUE training (`tools/colab_bullet_train_v5.py`)
 - [linrock/bullet-training-data](https://huggingface.co/datasets/linrock/bullet-training-data) & Leela Chess Zero (Lc0) for the NNUE training dataset
 - [Fathom](https://github.com/jdart1/Fathom) for Syzygy tablebase probing
 - The Chess Programming Wiki, [Stockfish](https://github.com/official-stockfish/Stockfish), and the open-source chess engine community for inspiration and modern search/NNUE concepts

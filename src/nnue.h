@@ -11,7 +11,7 @@ namespace NNUE {
     constexpr int INPUT_SIZE        = 768;
     constexpr int NUM_INPUT_BUCKETS = 8;
     constexpr int FEATURE_SIZE      = INPUT_SIZE * NUM_INPUT_BUCKETS; // 6144
-    constexpr int HIDDEN_SIZE       = 512;
+    constexpr int HIDDEN_SIZE       = 768;
     constexpr int NUM_BUCKETS       = 8;
 
     constexpr int QA         = 255;

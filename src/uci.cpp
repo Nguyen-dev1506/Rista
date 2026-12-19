@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "board.h"
 #include "search.h"
+#include "tune.h"
 #include "movegen.h"
 #include "tt.h"
 #include <iostream>
@@ -52,8 +53,8 @@ namespace UCI {
             std::cout << "info string Syzygy tablebases default loaded, largest: " << TB_LARGEST << std::endl;
         }
         
-        std::filesystem::path nnue_path = exe_dir / "rista_512_k8_b8.nnue";
-        if (!NNUE::init(nnue_path.string()) && !NNUE::init("rista_512_k8_b8.nnue")) {
+        std::filesystem::path nnue_path = exe_dir / "rista_768_k8_b8.nnue";
+        if (!NNUE::init(nnue_path.string()) && !NNUE::init("rista_768_k8_b8.nnue")) {
             NNUE::init_embedded();
         }
         NNUE::set_enabled(NNUE::is_loaded());
@@ -77,7 +78,7 @@ namespace UCI {
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 5.2" << std::endl;
+                std::cout << "id name Rista 6.0" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -87,8 +88,11 @@ namespace UCI {
                 std::cout << "option name ImprovingBonus type check default true" << std::endl;
                 std::cout << "option name SingularExt type check default true" << std::endl;
                 std::cout << "option name Use NNUE type check default " << (NNUE::is_loaded() ? "true" : "false") << std::endl;
-                std::cout << "option name EvalFile type string default rista_512_k8_b8.nnue" << std::endl;
+                std::cout << "option name EvalFile type string default rista_768_k8_b8.nnue" << std::endl;
                 std::cout << "option name SyzygyPath type string default <empty>" << std::endl;
+#ifdef TUNE_PARAMS
+                Tune::print_uci_options();
+#endif
                 std::cout << "uciok" << std::endl;
             } else if (token == "isready") {
                 std::cout << "readyok" << std::endl;
@@ -183,6 +187,14 @@ namespace UCI {
                             std::cout << "info string Syzygy tablebases not found or invalid\n";
                         }
                     }
+#ifdef TUNE_PARAMS
+                } else {
+                    try {
+                        Tune::set_option(name, std::stoi(value));
+                    } catch (const std::exception&) {
+                        // invalid integer value for tune option, ignore
+                    }
+#endif
                 }
             } else if (token == "ucinewgame") {
                 if (search_thread.joinable()) {

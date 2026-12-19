@@ -1,9 +1,9 @@
-# Rista Architecture (`Rista 5.2` / `Rista_beta_3.7`)
+# Rista Architecture (`Rista 6.0` / `NNUE v5`)
 
-Rista is a C++20 UCI chess engine with Lazy SMP multithreading, an AVX2 SCReLU NNUE evaluation (`(768 * 8 -> 512)x2 -> 8`), a fallback Hand-Crafted Evaluation (HCE), Polyglot opening book support, and Syzygy endgame tablebase probing via Fathom.
+Rista is a C++20 UCI chess engine with Lazy SMP multithreading, an AVX2 SCReLU NNUE evaluation (`(768 * 8 -> 768)x2 -> 8` introduced in `Rista 6.0`, upgraded from `512` in `Rista 5.2`), a fallback Hand-Crafted Evaluation (HCE), Polyglot opening book support, and Syzygy endgame tablebase probing via Fathom.
 
 Build configuration is defined in `Makefile` (`g++ -O3 -Wall -Wextra -std=c++20 -march=native -pthread -Isrc`):
-- `EMBED_NNUE=1` adds `-DEMBED_NNUE` (embeds `rista_512_k8_b8.nnue` into `.rdata`/`.rodata`).
+- `EMBED_NNUE=1` adds `-DEMBED_NNUE` (embeds `rista_768_k8_b8.nnue` into `.rdata`/`.rodata`).
 - `TUNE=1` adds `-DTUNE_PARAMS` (exposes `TUNE_PARAM` / `TUNE_PARAM_CB` search constants as UCI spin options for SPSA tuning).
 
 ---
@@ -59,7 +59,7 @@ flowchart TD
 | `src/board.h`, `src/board.cpp` | `Board` state (bitboards, `mailbox[64]`, incremental `hash_key`/`pawn_key`/`non_pawn_key[2]`, HCE `mg_val`/`eg_val`/`game_phase`), `make_move`/`unmake_move`, `make_null_move`/`unmake_null_move`, `ensure_accumulator()`, `copy_from()`. |
 | `src/movegen.h`, `src/movegen.cpp` | `MoveList` (256-entry stack array), `MoveGen::generate_pseudo_legal()`, `MoveGen::generate_evasions()`. |
 | `src/tt.h`, `src/tt.cpp` | Global `TranspositionTable TT`: 64-byte `TTCluster` (4-way bucket) of lock-free `TTEntry` (`key_xor_data` + `data` atomics), `probe()`, `probe_for_singular()`, `store()`, `probe_move()`. |
-| `src/nnue.h`, `src/nnue.cpp` | AVX2 SCReLU NNUE (`(768 * 8 -> 512)x2 -> 8`), `king_bucket_hm()`, `Accumulator`, `DirtyPiece`, `FinnyTable`, `refresh_perspective()`, `apply_dirty_perspective()`, `evaluate()`, optional `EMBED_NNUE`. |
+| `src/nnue.h`, `src/nnue.cpp` | AVX2 SCReLU NNUE (`(768 * 8 -> 768)x2 -> 8`, `9,463,312` bytes), `king_bucket_hm()`, `Accumulator`, `DirtyPiece`, `FinnyTable`, `refresh_perspective()`, `apply_dirty_perspective()`, `evaluate()`, optional `EMBED_NNUE`. |
 | `src/eval.h`, `src/eval.cpp` | `Eval::evaluate()`: insufficient material draw checks, NNUE dispatch with 50-move scaling, or tapered HCE with `PawnEntry` cache. |
 | `src/search.h`, `src/search.cpp` | `Search::start_search()`, Lazy SMP pool (`ThreadData`, `worker_loop`, `run_worker`), `negamax()`, `quiescence()`, `MovePicker`, `see()`, `is_draw()`, `init_LMR()`, `perft()`. |
 | `src/tune.h` | `TUNE_PARAM` / `TUNE_PARAM_CB` macros: `inline constexpr` in normal builds, UCI-exposed `Tune::Param` registry when `-DTUNE_PARAMS` is enabled. |
@@ -71,7 +71,8 @@ flowchart TD
 
 | File / Directory | Role |
 | :--- | :--- |
-| `tools/colab_bullet_train_v4.py` | Latest Google Colab GPU training pipeline using `jw1912/bullet` (`(768 * 8 -> 512)x2 -> 8`, `EVAL_SCALE = 400.0`, `QA = 255`, `QB = 64`), exporting `rista_512_k8_b8.nnue` (6,308,880 bytes). |
+| `tools/colab_bullet_train_v5.py` | Google Colab GPU training pipeline using `jw1912/bullet` (`(768 * 8 -> 768)x2 -> 8`, 1B S2 positions, 200 superbatches, `EVAL_SCALE = 400.0`, `QA = 255`, `QB = 64`), exporting `rista_768_k8_b8.nnue` (9,463,312 bytes). |
+| `tools/colab_bullet_train_v4.py` | Previous Google Colab GPU training pipeline (`(768 * 8 -> 512)x2 -> 8`), exporting `rista_512_k8_b8.nnue` (6,308,880 bytes). |
 | `tools/colab_spsa_tune.py` | SPSA parameter tuner driving `-DTUNE_PARAMS` UCI options via `fastchess` matches (`SPSA_ALPHA = 0.602`, `SPSA_GAMMA = 0.101`). |
 | `tools/fastchess.exe`, `tools/fastchess-windows-x86-64/` | `fastchess` match runner binaries/assets used for SPRT verification and SPSA tuning. |
 | `tools/mini_match.py`, `tools/mini_match_config.json` | Local match-running helper and configuration against reference engine binaries in `tools/`. |
@@ -121,8 +122,13 @@ Each worker thread owns an isolated `ThreadData` instance in `thread_pool`:
 
 ---
 
-## 4. Known Technical Debt / Cleanup Notes
+## 4. Known Technical Debt & Lessons Learned (see `DEVLOG.md`)
 
 - **Leftover backup file**: `src/nnue.cpp.orig` remains in `src/` and is not part of the build (`Makefile` only compiles `*.cpp`).
 - **Dead `Search::nodes` global**: `Search::nodes` (`src/search.h`, `src/search.cpp`) is zeroed in `start_search()` but never incremented; live node counting uses `ThreadData::local_nodes` / `reported_nodes` via `get_total_nodes()`.
 - **Missing `bench` command**: `src/uci.cpp` has no `bench` UCI command for deterministic node-count / NPS regression checks (only `perft` and `go nodes N` exist).
+- **Avoid Repeating Operational Mistakes (details in `DEVLOG.md`)**:
+  - **`fastchess` Linux build**: Always build with `make -C app BINARY_PATH=../` (never `BINARY_PATH=../../`, which fails at link time).
+  - **Kaggle SPRT logging**: Never use `%%bash` for long-running SPRT cells (output is buffered); use a Python cell with `flush=True`, `GIT_TERMINAL_PROMPT=0`, and `-ratinginterval 4`.
+  - **Colab checkpoint export**: Verify exported `.nnue` files exist on Drive (`quantised.bin[:9463312]`) *before* shutting down the GPU runtime (`REQUIRED_CKPT_FILES` in `colab_bullet_train_v5.py` needs alignment with `bullet`'s checkpoint layout).
+  - **Release discipline**: Never merge onto `main` without `uci_torture_test.py` (`10/10`) and full SPRT verification on an isolated test branch.
