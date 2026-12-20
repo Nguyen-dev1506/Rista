@@ -294,9 +294,51 @@ namespace Eval {
         if (NNUE::is_enabled()) {
             board.ensure_accumulator();
             int nnue_eval = NNUE::evaluate(board, board.accum_history[board.state_ply]);
-            if (board.half_moves > 10) {
-                nnue_eval = nnue_eval * (200 - std::min(board.half_moves, 100)) / 200;
+
+            int w_pawns = popcount(board.pieces[W_PAWN]);
+            int b_pawns = popcount(board.pieces[B_PAWN]);
+            int w_knights = popcount(board.pieces[W_KNIGHT]);
+            int b_knights = popcount(board.pieces[B_KNIGHT]);
+            int w_bishops = popcount(board.pieces[W_BISHOP]);
+            int b_bishops = popcount(board.pieces[B_BISHOP]);
+            int w_rooks = popcount(board.pieces[W_ROOK]);
+            int b_rooks = popcount(board.pieces[B_ROOK]);
+            int w_queens = popcount(board.pieces[W_QUEEN]);
+            int b_queens = popcount(board.pieces[B_QUEEN]);
+
+            bool has_majors = (w_rooks | b_rooks | w_queens | b_queens) != 0;
+
+            // P2: Drawish minor-piece endgames without pawns or majors (e.g., K+minor vs K+minor)
+            if (w_pawns == 0 && b_pawns == 0 && !has_majors) {
+                int w_minors = w_knights + w_bishops;
+                int b_minors = b_knights + b_bishops;
+                if (w_minors <= 1 && b_minors <= 1) {
+                    nnue_eval /= 8;
+                }
+            } else if (w_bishops == 1 && b_bishops == 1 && w_knights == 0 && b_knights == 0 && !has_majors) {
+                // P2: Pure opposite-colored bishops endgame scaling
+                int w_sq = lsb(board.pieces[W_BISHOP]);
+                int b_sq = lsb(board.pieces[B_BISHOP]);
+                bool w_dark = ((w_sq / 8 + w_sq % 8) & 1) == 0;
+                bool b_dark = ((b_sq / 8 + b_sq % 8) & 1) == 0;
+                if (w_dark != b_dark) {
+                    int pawn_diff = std::abs(w_pawns - b_pawns);
+                    int ocb_scale = 128 + 16 * std::min(8, pawn_diff);
+                    nnue_eval = nnue_eval * ocb_scale / 256;
+                }
             }
+
+            // P3: Gentle non-pawn material (npm) scaling (0.833x at npm=0 to 1.000x at npm=62)
+            int npm = std::min(62, 3 * (w_knights + b_knights + w_bishops + b_bishops)
+                                 + 5 * (w_rooks + b_rooks)
+                                 + 9 * (w_queens + b_queens));
+            nnue_eval = nnue_eval * (310 + npm) / 372;
+
+            // P3: Smooth 50-move rule scaling (1.000x for half_moves <= 10, tapering to 0.550x at 100)
+            if (board.half_moves > 10) {
+                nnue_eval = nnue_eval * (200 - (std::min(board.half_moves, 100) - 10)) / 200;
+            }
+
             return nnue_eval;
         }
 
