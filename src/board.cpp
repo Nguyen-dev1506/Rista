@@ -71,8 +71,12 @@ void Board::compute_hash() {
     pawn_key = 0;
     non_pawn_key[WHITE] = 0;
     non_pawn_key[BLACK] = 0;
+    minor_key = 0;
     for (int p = 0; p < 12; p++) {
         U64 bb = pieces[p];
+        Piece pc = static_cast<Piece>(p);
+        PieceType pt = piece_type(pc);
+        bool is_mk = (pt == KNIGHT || pt == BISHOP || pt == KING);
         while (bb) {
             int sq = pop_lsb(bb);
             U64 k = Zobrist::piece_keys[p][sq];
@@ -80,7 +84,8 @@ void Board::compute_hash() {
             if (p == W_PAWN || p == B_PAWN) {
                 pawn_key ^= k;
             } else {
-                non_pawn_key[piece_color(static_cast<Piece>(p))] ^= k;
+                non_pawn_key[piece_color(pc)] ^= k;
+                if (is_mk) minor_key ^= k;
             }
         }
     }
@@ -308,6 +313,7 @@ void Board::copy_from(const Board& src) {
     pawn_key = src.pawn_key;
     non_pawn_key[0] = src.non_pawn_key[0];
     non_pawn_key[1] = src.non_pawn_key[1];
+    minor_key = src.minor_key;
     mg_val[0] = src.mg_val[0];
     mg_val[1] = src.mg_val[1];
     eg_val[0] = src.eg_val[0];
@@ -406,6 +412,7 @@ void Board::make_move(Move m) {
     int hist_idx = state_ply;
     state_history[hist_idx] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {non_pawn_key[WHITE], non_pawn_key[BLACK]},
+                                minor_key,
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, npm,
                                 {pawn_cnt[WHITE], pawn_cnt[BLACK]},
@@ -454,7 +461,11 @@ void Board::make_move(Move m) {
     clear_bit(colors[BOTH], from);
     update_hash_piece(p, from);
     if (piece_type(p) == PAWN) pawn_key ^= Zobrist::piece_keys[p][from];
-    else non_pawn_key[us] ^= Zobrist::piece_keys[p][from];
+    else {
+        non_pawn_key[us] ^= Zobrist::piece_keys[p][from];
+        PieceType pt = piece_type(p);
+        if (pt == KNIGHT || pt == BISHOP || pt == KING) minor_key ^= Zobrist::piece_keys[p][from];
+    }
     if (!use_nnue) remove_piece_value(p, from);
     mailbox[from] = EMPTY_PIECE;
     dp.sub[dp.num_sub++] = {static_cast<uint8_t>(p), static_cast<uint8_t>(from)};
@@ -465,11 +476,14 @@ void Board::make_move(Move m) {
         clear_bit(colors[them], to);
         clear_bit(colors[BOTH], to);
         update_hash_piece(captured, to);
-        if (piece_type(captured) == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
-        else non_pawn_key[them] ^= Zobrist::piece_keys[captured][to];
+        PieceType cap_pt = piece_type(captured);
+        if (cap_pt == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
+        else {
+            non_pawn_key[them] ^= Zobrist::piece_keys[captured][to];
+            if (cap_pt == KNIGHT || cap_pt == BISHOP || cap_pt == KING) minor_key ^= Zobrist::piece_keys[captured][to];
+        }
         if (!use_nnue) remove_piece_value(captured, to);
         total_pieces--;
-        PieceType cap_pt = piece_type(captured);
         if (cap_pt == PAWN) pawn_cnt[them]--;
         else if (cap_pt == KNIGHT) { minor_cnt[them]--; npm -= 3; }
         else if (cap_pt == BISHOP) { minor_cnt[them]--; bishop_cnt[them]--; npm -= 3; }
@@ -513,7 +527,11 @@ void Board::make_move(Move m) {
     set_bit(colors[BOTH], to);
     update_hash_piece(place_piece, to);
     if (piece_type(place_piece) == PAWN) pawn_key ^= Zobrist::piece_keys[place_piece][to];
-    else non_pawn_key[us] ^= Zobrist::piece_keys[place_piece][to];
+    else {
+        non_pawn_key[us] ^= Zobrist::piece_keys[place_piece][to];
+        PieceType place_pt = piece_type(place_piece);
+        if (place_pt == KNIGHT || place_pt == BISHOP || place_pt == KING) minor_key ^= Zobrist::piece_keys[place_piece][to];
+    }
     if (!use_nnue) add_piece_value(place_piece, to);
     mailbox[to] = place_piece;
     dp.add[dp.num_add++] = {static_cast<uint8_t>(place_piece), static_cast<uint8_t>(to)};
@@ -658,6 +676,7 @@ void Board::unmake_move(Move m) {
     pawn_key = state.pawn_hash;
     non_pawn_key[WHITE] = state.non_pawn_hash[WHITE];
     non_pawn_key[BLACK] = state.non_pawn_hash[BLACK];
+    minor_key = state.minor_hash;
     mg_val[WHITE] = state.mg_val[WHITE]; mg_val[BLACK] = state.mg_val[BLACK];
     eg_val[WHITE] = state.eg_val[WHITE]; eg_val[BLACK] = state.eg_val[BLACK];
     game_phase = state.game_phase;
@@ -681,6 +700,7 @@ void Board::make_null_move() {
     }
     state_history[state_ply] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {non_pawn_key[WHITE], non_pawn_key[BLACK]},
+                                minor_key,
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
                                 game_phase, npm,
                                 {pawn_cnt[WHITE], pawn_cnt[BLACK]},

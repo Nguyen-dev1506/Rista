@@ -2,6 +2,7 @@
 #define EVAL_H
 
 #include "board.h"
+#include <algorithm>
 
 namespace Eval {
     extern const int PieceValueMG[6];
@@ -26,7 +27,13 @@ namespace Eval {
     constexpr size_t PAWN_TABLE_SIZE = size_t(1) << PAWN_TABLE_BITS;
     constexpr U64 PAWN_TABLE_MASK = PAWN_TABLE_SIZE - 1;
 
-    int evaluate(const Board& board, PawnEntry* pawn_table = nullptr);
+    int evaluate(const Board& board, PawnEntry* pawn_table = nullptr, bool apply_fifty_move = true);
+    inline int apply_fifty_move_scale(int eval, int half_moves) {
+        if (NNUE::is_enabled() && half_moves > 10) {
+            eval = eval * (200 - (std::min(half_moves, 100) - 10)) / 200;
+        }
+        return eval;
+    }
 }
 
 #endif

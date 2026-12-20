@@ -98,6 +98,7 @@ bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& sco
 
 void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint16_t best_move, int eval, bool tt_pv) {
     if (num_clusters == 0) return;
+    if (flag == TT_ALPHA) best_move = 0;
     TTCluster& cluster = clusters[cluster_index(key)];
 
     int16_t clamped_eval = (eval == TT_NO_EVAL) ? TT_NO_EVAL : static_cast<int16_t>(std::clamp(eval, -32767, 32767));
@@ -130,7 +131,7 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
         uint8_t e_flag_age;
         unpack_data(d, e_score, e_eval, e_move, e_depth, e_flag_age);
         int age_diff = (static_cast<int>(current_age) - static_cast<int>(e_flag_age >> 3)) & 31;
-        int val = static_cast<int>(e_depth) - 8 * age_diff + ((e_flag_age & 3) == TT_EXACT ? 2 : 0);
+        int val = static_cast<int>(e_depth) - 4 * age_diff + ((e_flag_age & 4) ? 4 : 0) + ((e_flag_age & 3) == TT_EXACT ? 2 : 0);
         if (val < worst_val) {
             worst_val = val;
             replace_idx = i;

@@ -256,7 +256,7 @@ namespace Eval {
         return e;
     }
 
-    int evaluate(const Board& board, PawnEntry* pawn_table) {
+    int evaluate(const Board& board, PawnEntry* pawn_table, bool apply_fifty_move) {
         if (board.total_pieces <= 4) {
             int num_pieces = board.total_pieces - 2;
 
@@ -323,7 +323,7 @@ namespace Eval {
             nnue_eval = nnue_eval * (310 + npm) / 372;
 
             // P3: Smooth 50-move rule scaling (1.000x for half_moves <= 10, tapering to 0.550x at 100)
-            if (board.half_moves > 10) {
+            if (apply_fifty_move && board.half_moves > 10) {
                 nnue_eval = nnue_eval * (200 - (std::min(board.half_moves, 100) - 10)) / 200;
             }
 

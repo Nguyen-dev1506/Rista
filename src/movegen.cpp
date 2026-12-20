@@ -2,7 +2,7 @@
 #include "magic.h"
 
 namespace MoveGen {
-    void generate_pawn_moves(const Board& board, MoveList& list, Color us, bool captures_only, U64 target_mask = ~0ULL, bool allow_ep = true) {
+    void generate_pawn_moves(const Board& board, MoveList& list, Color us, bool gen_captures, bool gen_quiets, U64 target_mask = ~0ULL, bool allow_ep = true) {
         U64 pawns = board.pieces[us == WHITE ? W_PAWN : B_PAWN];
         U64 empty = ~board.occ();
         U64 enemies = board.occ(us == WHITE ? BLACK : WHITE);
@@ -17,13 +17,17 @@ namespace MoveGen {
         while (push1_promo) {
             int to = pop_lsb(push1_promo);
             int from = (us == WHITE) ? to - 8 : to + 8;
-            list.add(Move(static_cast<Square>(from), static_cast<Square>(to), Q_PROMO));
-            list.add(Move(static_cast<Square>(from), static_cast<Square>(to), R_PROMO));
-            list.add(Move(static_cast<Square>(from), static_cast<Square>(to), B_PROMO));
-            list.add(Move(static_cast<Square>(from), static_cast<Square>(to), N_PROMO));
+            if (gen_captures) {
+                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), Q_PROMO));
+            }
+            if (gen_quiets) {
+                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), R_PROMO));
+                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), B_PROMO));
+                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), N_PROMO));
+            }
         }
         
-        if (!captures_only) {
+        if (gen_quiets) {
             // Double push
             U64 rank3 = (us == WHITE) ? 0x0000000000FF0000ULL : 0;
             U64 rank6 = (us == BLACK) ? 0x0000FF0000000000ULL : 0;
@@ -43,6 +47,8 @@ namespace MoveGen {
             }
         }
         
+        if (!gen_captures) return;
+
         // Captures
         U64 cap_left = (us == WHITE) ? ((pawns << 7) & 0x7F7F7F7F7F7F7F7FULL) : ((pawns >> 9) & 0x7F7F7F7F7F7F7F7FULL);
         U64 cap_right = (us == WHITE) ? ((pawns << 9) & 0xFEFEFEFEFEFEFEFEULL) : ((pawns >> 7) & 0xFEFEFEFEFEFEFEFEULL);
@@ -95,7 +101,7 @@ namespace MoveGen {
     }
 
     template <PieceType PT>
-    void generate_piece_moves(const Board& board, MoveList& list, Color us, bool captures_only, U64 target_mask = ~0ULL) {
+    void generate_piece_moves(const Board& board, MoveList& list, Color us, bool gen_captures, bool gen_quiets, U64 target_mask = ~0ULL) {
         Piece p = static_cast<Piece>((us == WHITE ? 0 : 6) + PT);
         U64 pieces = board.pieces[p];
         U64 enemies = board.occ(us == WHITE ? BLACK : WHITE) & target_mask;
@@ -110,12 +116,14 @@ namespace MoveGen {
             else if constexpr (PT == QUEEN) attacks = Magic::get_queen_attacks(static_cast<Square>(from), board.occ());
             else if constexpr (PT == KING) attacks = Bitboards::KingAttacks[from];
             
-            U64 caps = attacks & enemies;
-            while (caps) {
-                int to = pop_lsb(caps);
-                list.add(Move(static_cast<Square>(from), static_cast<Square>(to), CAPTURE));
+            if (gen_captures) {
+                U64 caps = attacks & enemies;
+                while (caps) {
+                    int to = pop_lsb(caps);
+                    list.add(Move(static_cast<Square>(from), static_cast<Square>(to), CAPTURE));
+                }
             }
-            if (!captures_only) {
+            if (gen_quiets) {
                 U64 quiets = attacks & empty;
                 while (quiets) {
                     int to = pop_lsb(quiets);
@@ -125,18 +133,18 @@ namespace MoveGen {
         }
     }
 
-    void generate_pseudo_legal(const Board& board, MoveList& list, bool captures_only) {
+    static void generate_pseudo_legal_impl(const Board& board, MoveList& list, bool gen_captures, bool gen_quiets) {
         Color us = board.side_to_move;
         
-        generate_pawn_moves(board, list, us, captures_only);
+        generate_pawn_moves(board, list, us, gen_captures, gen_quiets);
         
-        generate_piece_moves<KNIGHT>(board, list, us, captures_only);
-        generate_piece_moves<BISHOP>(board, list, us, captures_only);
-        generate_piece_moves<ROOK>(board, list, us, captures_only);
-        generate_piece_moves<QUEEN>(board, list, us, captures_only);
-        generate_piece_moves<KING>(board, list, us, captures_only);
+        generate_piece_moves<KNIGHT>(board, list, us, gen_captures, gen_quiets);
+        generate_piece_moves<BISHOP>(board, list, us, gen_captures, gen_quiets);
+        generate_piece_moves<ROOK>(board, list, us, gen_captures, gen_quiets);
+        generate_piece_moves<QUEEN>(board, list, us, gen_captures, gen_quiets);
+        generate_piece_moves<KING>(board, list, us, gen_captures, gen_quiets);
         
-        if (!captures_only && board.castle_rights != 0) {
+        if (gen_quiets && board.castle_rights != 0) {
             // Castling
             if (us == WHITE && (board.castle_rights & (WK | WQ)) && board.piece_on(E1) == W_KING && !board.is_in_check(WHITE)) {
                 if ((board.castle_rights & WK) && board.piece_on(H1) == W_ROOK) {
@@ -172,7 +180,15 @@ namespace MoveGen {
         }
     }
 
-    void generate_evasions(const Board& board, MoveList& list, bool captures_only) {
+    void generate_pseudo_legal(const Board& board, MoveList& list, bool captures_only) {
+        generate_pseudo_legal_impl(board, list, true, !captures_only);
+    }
+
+    void generate_quiets(const Board& board, MoveList& list) {
+        generate_pseudo_legal_impl(board, list, false, true);
+    }
+
+    static void generate_evasions_impl(const Board& board, MoveList& list, bool gen_captures, bool gen_quiets) {
         Color us = board.side_to_move;
         Color them = (us == WHITE) ? BLACK : WHITE;
         U64 king_bb = board.pieces[us == WHITE ? W_KING : B_KING];
@@ -186,12 +202,12 @@ namespace MoveGen {
                      | (Magic::get_rook_attacks(ksq, occ) & (board.pieces[them == WHITE ? W_ROOK : B_ROOK] | board.pieces[them == WHITE ? W_QUEEN : B_QUEEN]));
 
         if (checkers == 0) {
-            generate_pseudo_legal(board, list, captures_only);
+            generate_pseudo_legal_impl(board, list, gen_captures, gen_quiets);
             return;
         }
 
         // King evasions (always generated)
-        generate_piece_moves<KING>(board, list, us, captures_only);
+        generate_piece_moves<KING>(board, list, us, gen_captures, gen_quiets);
 
         // Double check: only king moves can evade
         if (std::popcount(checkers) > 1) {
@@ -200,7 +216,7 @@ namespace MoveGen {
 
         Square checker_sq = static_cast<Square>(std::countr_zero(checkers));
         U64 target_mask = checkers;
-        if (!captures_only) {
+        if (gen_quiets) {
             U64 between = 0;
             if (Magic::get_bishop_attacks(ksq, 0) & checkers) {
                 between = Magic::get_bishop_attacks(ksq, checkers) & Magic::get_bishop_attacks(checker_sq, king_bb);
@@ -211,17 +227,25 @@ namespace MoveGen {
         }
 
         bool allow_ep = false;
-        if (board.en_passant != NO_SQ) {
+        if (gen_captures && board.en_passant != NO_SQ) {
             Square ep_victim_sq = static_cast<Square>(us == WHITE ? board.en_passant - 8 : board.en_passant + 8);
             if (checker_sq == ep_victim_sq || ((1ULL << board.en_passant) & target_mask)) {
                 allow_ep = true;
             }
         }
 
-        generate_pawn_moves(board, list, us, captures_only, target_mask, allow_ep);
-        generate_piece_moves<KNIGHT>(board, list, us, captures_only, target_mask);
-        generate_piece_moves<BISHOP>(board, list, us, captures_only, target_mask);
-        generate_piece_moves<ROOK>(board, list, us, captures_only, target_mask);
-        generate_piece_moves<QUEEN>(board, list, us, captures_only, target_mask);
+        generate_pawn_moves(board, list, us, gen_captures, gen_quiets, target_mask, allow_ep);
+        generate_piece_moves<KNIGHT>(board, list, us, gen_captures, gen_quiets, target_mask);
+        generate_piece_moves<BISHOP>(board, list, us, gen_captures, gen_quiets, target_mask);
+        generate_piece_moves<ROOK>(board, list, us, gen_captures, gen_quiets, target_mask);
+        generate_piece_moves<QUEEN>(board, list, us, gen_captures, gen_quiets, target_mask);
+    }
+
+    void generate_evasions(const Board& board, MoveList& list, bool captures_only) {
+        generate_evasions_impl(board, list, true, !captures_only);
+    }
+
+    void generate_evasions_quiets(const Board& board, MoveList& list) {
+        generate_evasions_impl(board, list, false, true);
     }
 }

@@ -42,6 +42,7 @@ public:
     // hash table keyed by this instead of recomputing them every call.
     U64 pawn_key;
     U64 non_pawn_key[2];
+    U64 minor_key;
 
     // Incremental material+PST running totals (White, Black) and game
     // phase, maintained by make_move (see add_piece_value/remove_piece_value
@@ -74,6 +75,7 @@ public:
         U64 hash;
         U64 pawn_hash;
         U64 non_pawn_hash[2];
+        U64 minor_hash;
         int mg_val[2];
         int eg_val[2];
         int game_phase;

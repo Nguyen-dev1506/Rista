@@ -181,7 +181,7 @@ namespace UCI {
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 7.0-S1" << std::endl;
+                std::cout << "id name Rista 7.0-S23" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -259,7 +259,12 @@ namespace UCI {
                         Search::time_over = true;
                         search_thread.join();
                     }
-                    NNUE::set_enabled(value == "true");
+                    bool was_enabled = NNUE::is_enabled();
+                    bool new_enabled = (value == "true");
+                    NNUE::set_enabled(new_enabled);
+                    if (NNUE::is_enabled() != was_enabled) {
+                        TT.clear();
+                    }
                     if (!NNUE::is_enabled()) {
                         board.recompute_hce();
                     }
@@ -270,8 +275,11 @@ namespace UCI {
                             search_thread.join();
                         }
                         bool was_loaded = NNUE::is_loaded();
-                        if (NNUE::init(value) && !was_loaded) {
-                            NNUE::set_enabled(true);
+                        if (NNUE::init(value)) {
+                            if (!was_loaded) {
+                                NNUE::set_enabled(true);
+                            }
+                            TT.clear();
                         }
                     }
                 } else if (name == "SyzygyPath") {
