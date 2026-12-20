@@ -1012,18 +1012,29 @@ def download_datasets(env: dict, args: argparse.Namespace) -> tuple[Path, Path |
 # ==============================================================================
 # CHECKPOINT DETECTION (FIXES v5 REQUIRED_CKPT_FILES BUG)
 # ==============================================================================
+def _valid_quantised_size(size: int) -> bool:
+    if size in (RAW_PAYLOAD_BYTES, RAW_PAYLOAD_BYTES + BULLET_TAIL_BYTES):
+        return True
+    pad = size - RAW_PAYLOAD_BYTES
+    return 0 <= pad <= 64 and (size % 64 == 0)
+
+
 def is_exportable_checkpoint(ckpt_dir: Path) -> bool:
-    """True if checkpoint has a non-empty quantised.bin ready for .nnue export."""
+    """True if checkpoint has a valid quantised.bin ready for .nnue export."""
     q = ckpt_dir / "quantised.bin"
-    return q.is_file() and q.stat().st_size in (RAW_PAYLOAD_BYTES, RAW_PAYLOAD_BYTES + BULLET_TAIL_BYTES)
+    return q.is_file() and _valid_quantised_size(q.stat().st_size)
 
 
 def is_resumable_checkpoint(ckpt_dir: Path) -> bool:
-    """True if checkpoint has weights.bin and complete optimizer state (avoids partial-write races)."""
+    """True if checkpoint has weights (raw.bin/weights.bin) and complete optimizer state."""
     if not ckpt_dir.is_dir():
         return False
-    w = ckpt_dir / "weights.bin"
-    if not w.is_file() or w.stat().st_size == 0:
+    raw_w = ckpt_dir / "raw.bin"
+    legacy_w = ckpt_dir / "weights.bin"
+    has_weights = (raw_w.is_file() and raw_w.stat().st_size > 0) or (
+        legacy_w.is_file() and legacy_w.stat().st_size > 0
+    )
+    if not has_weights:
         return False
     mom = ckpt_dir / "momentum.bin"
     vel = ckpt_dir / "velocity.bin"
@@ -1205,6 +1216,11 @@ def write_clean_nnue(src_quantised_bin: Path, dst_nnue: Path) -> dict[str, tuple
     if len(raw) == RAW_PAYLOAD_BYTES + BULLET_TAIL_BYTES:
         if raw[RAW_PAYLOAD_BYTES:] != BULLET_TAIL_MAGIC:
             raise RuntimeError(f"Unexpected tail padding in {src_quantised_bin}")
+        raw = raw[:RAW_PAYLOAD_BYTES]
+    elif _valid_quantised_size(len(raw)) and len(raw) > RAW_PAYLOAD_BYTES:
+        tail = raw[RAW_PAYLOAD_BYTES:]
+        if not (all(b == 0 for b in tail) or BULLET_TAIL_MAGIC.startswith(tail)):
+            raise RuntimeError(f"Unexpected tail padding ({len(tail)}B) in {src_quantised_bin}")
         raw = raw[:RAW_PAYLOAD_BYTES]
     elif len(raw) != RAW_PAYLOAD_BYTES:
         raise RuntimeError(
