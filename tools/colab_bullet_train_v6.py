@@ -39,6 +39,7 @@ import math
 import os
 import random
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -490,6 +491,15 @@ def mount_drive(no_drive: bool) -> bool:
         return False
 
 
+def _prepend_env_path(env: dict, key: str, entries: list[str]) -> None:
+    existing = [p for p in env.get(key, "").split(os.pathsep) if p]
+    merged: list[str] = []
+    for p in entries + existing:
+        if p and p not in merged:
+            merged.append(p)
+    env[key] = os.pathsep.join(merged)
+
+
 def setup_cuda_env() -> dict:
     env = os.environ.copy()
     run("nvidia-smi", env=env)
@@ -498,41 +508,76 @@ def setup_cuda_env() -> dict:
     if not cuda_path or not Path(cuda_path).exists():
         candidates = [Path("/usr/local/cuda")] + sorted(Path("/usr/local").glob("cuda-*"), reverse=True)
         for cand in candidates:
-            if cand.exists() and (cand / "include").exists():
+            if cand.exists() and (cand / "include").exists() and (cand / "bin" / "nvcc").exists():
                 cuda_path = str(cand)
                 break
+        if not cuda_path:
+            for cand in candidates:
+                if cand.exists() and (cand / "include").exists():
+                    cuda_path = str(cand)
+                    break
     if not cuda_path or not Path(cuda_path).exists():
         raise RuntimeError("Could not locate CUDA installation (CUDA_PATH). Make sure Colab GPU runtime is enabled.")
 
     env["CUDA_PATH"] = cuda_path
-    ld_paths = [f"{cuda_path}/lib64", "/usr/lib64-nvidia", "/usr/lib/x86_64-linux-gnu"]
-    existing_ld = env.get("LD_LIBRARY_PATH", "")
-    env["LD_LIBRARY_PATH"] = ":".join(ld_paths + ([existing_ld] if existing_ld else []))
-    print(f"[CUDA] CUDA_PATH={env['CUDA_PATH']}")
+    _prepend_env_path(env, "PATH", [f"{cuda_path}/bin"])
+    _prepend_env_path(env, "LD_LIBRARY_PATH", [f"{cuda_path}/lib64", "/usr/lib64-nvidia", "/usr/lib/x86_64-linux-gnu"])
+
+    nvcc_bin = shutil.which("nvcc", path=env.get("PATH"))
+    if nvcc_bin is None:
+        raise RuntimeError(f"nvcc not found in PATH or {cuda_path}/bin. CUDA toolkit is incomplete.")
+    print(f"[CUDA] CUDA_PATH={env['CUDA_PATH']}, nvcc={nvcc_bin}")
     return env
 
 
-def install_deps(env: dict) -> dict:
-    if shutil.which("zstd") is None:
-        print("[Deps] Installing zstd & curl...")
-        run("apt-get update -qq && apt-get install -y -qq zstd curl", env=env)
-
-    cargo_bin = Path.home() / ".cargo" / "bin"
-    env["PATH"] = f"{cargo_bin}:{env.get('PATH', '')}"
-
-    need_rust = shutil.which("cargo", path=env["PATH"]) is None
-    if not need_rust:
-        out = subprocess.check_output(["rustc", "--version"], env=env, text=True).strip()
+def _get_rustc_version(env: dict) -> tuple[int, int] | None:
+    try:
+        res = subprocess.run(
+            ["rustc", "--version"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
+        out = res.stdout.strip()
         print(f"[Rust] Found {out}")
         m = re.search(r"rustc (\d+)\.(\d+)", out)
-        if m and (int(m.group(1)), int(m.group(2))) < (1, 87):
-            print("[Rust] Version < 1.87, updating via rustup...")
-            run("rustup update stable && rustup default stable", env=env)
-    else:
-        print("[Rust] Installing rustup (stable)...")
-        run("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable", env=env)
-        run("rustc --version && cargo --version", env=env)
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return None
 
+
+def install_deps(env: dict) -> dict:
+    missing_pkgs = [pkg for pkg in ("zstd", "curl", "git") if shutil.which(pkg, path=env.get("PATH")) is None]
+    if missing_pkgs:
+        print(f"[Deps] Installing missing packages: {', '.join(missing_pkgs)}...")
+        run(f"apt-get update -qq && apt-get install -y -qq {' '.join(missing_pkgs)}", env=env)
+
+    cargo_bin = Path.home() / ".cargo" / "bin"
+    _prepend_env_path(env, "PATH", [str(cargo_bin)])
+
+    ver = _get_rustc_version(env)
+    has_cargo = shutil.which("cargo", path=env.get("PATH")) is not None
+
+    if ver is None or not has_cargo:
+        if shutil.which("rustup", path=env.get("PATH")) is not None:
+            print("[Rust] rustup found without active default toolchain; installing & activating stable...")
+            run("rustup toolchain install stable && rustup default stable", env=env)
+        else:
+            print("[Rust] Installing rustup (stable)...")
+            run("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable", env=env)
+        ver = _get_rustc_version(env)
+        has_cargo = shutil.which("cargo", path=env.get("PATH")) is not None
+
+    if ver is None or not has_cargo:
+        raise RuntimeError("Rust toolchain setup failed: rustc or cargo is still unavailable.")
+
+    if ver < (1, 87):
+        print("[Rust] Version < 1.87, updating via rustup...")
+        run("rustup update stable && rustup default stable", env=env)
+
+    run("rustc --version && cargo --version", env=env)
     return env
 
 
@@ -884,7 +929,7 @@ def stream_shards(
         f"({target_bytes_total / 1e9:.2f} GB) across {len(urls)} shard(s)..."
     )
 
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     max_retries = 3
     max_workers = min(4, len(urls))
@@ -892,6 +937,8 @@ def stream_shards(
     part_files = [out_file.parent / f"{out_file.stem}_shard_{idx}.data" for idx in range(1, len(urls) + 1)]
 
     def _download_shard(idx: int, url: str, part_file: Path) -> None:
+        part_tmp = part_file.with_name(part_file.name + ".tmp")
+        part_tmp.unlink(missing_ok=True)
         if part_file.exists() and part_file.stat().st_size == bytes_per_shard:
             with print_lock:
                 print(f"[{label}] Shard {idx}/{len(urls)} already complete ({bytes_per_shard / 1e9:.2f} GB).", flush=True)
@@ -901,12 +948,15 @@ def stream_shards(
             print(f"[{label}] Shard {idx}/{len(urls)} starting: {url}", flush=True)
 
         for attempt in range(1, max_retries + 1):
-            if part_file.exists():
-                part_file.unlink()
+            part_file.unlink(missing_ok=True)
+            part_tmp.unlink(missing_ok=True)
 
+            # Note: do NOT enable `set -o pipefail` here because `head -c` closes the pipe early
+            # with SIGPIPE (exit 141) once `bytes_per_shard` is reached; `actual == bytes_per_shard`
+            # is the exact completeness check.
             cmd = (
                 f"curl -fSL --connect-timeout 20 --speed-limit 65536 --speed-time 30 "
-                f"--retry 3 --retry-delay 5 '{url}' | zstd -dc | head -c {bytes_per_shard} > '{part_file}'"
+                f"--retry 3 --retry-delay 5 {shlex.quote(url)} | zstd -dc | head -c {bytes_per_shard} > {shlex.quote(str(part_tmp))}"
             )
             proc = subprocess.Popen(
                 ["bash", "-lc", cmd],
@@ -919,8 +969,8 @@ def stream_shards(
             last_report = time.time()
             while proc.poll() is None:
                 time.sleep(2.0)
-                if time.time() - last_report >= 10.0 and part_file.exists():
-                    written = part_file.stat().st_size
+                if time.time() - last_report >= 10.0 and part_tmp.exists():
+                    written = part_tmp.stat().st_size
                     pct = (written / bytes_per_shard) * 100.0
                     with print_lock:
                         print(
@@ -930,12 +980,14 @@ def stream_shards(
                     last_report = time.time()
 
             _, stderr_out = proc.communicate()
-            actual = part_file.stat().st_size if part_file.exists() else 0
+            actual = part_tmp.stat().st_size if part_tmp.exists() else 0
             if actual == bytes_per_shard:
+                part_tmp.replace(part_file)
                 with print_lock:
                     print(f"  [{label}] Shard {idx}/{len(urls)} done ({actual / 1e9:.2f} GB).", flush=True)
                 return
 
+            part_tmp.unlink(missing_ok=True)
             with print_lock:
                 print(
                     f"  [{label}] Shard {idx} attempt {attempt}/{max_retries} incomplete "
@@ -951,15 +1003,18 @@ def stream_shards(
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = [pool.submit(_download_shard, idx, url, pf) for idx, (url, pf) in enumerate(zip(urls, part_files), start=1)]
-        for fut in futures:
+        for fut in as_completed(futures):
             fut.result()
 
-    for pf in part_files:
-        with open(tmp_file, "ab") as dst, open(pf, "rb") as src:
-            shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
-        pf.unlink()
+    if len(part_files) == 1:
+        part_files[0].replace(out_file)
+    else:
+        for pf in part_files:
+            with open(tmp_file, "ab") as dst, open(pf, "rb") as src:
+                shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
+            pf.unlink()
+        tmp_file.replace(out_file)
 
-    tmp_file.rename(out_file)
     print(f"[{label}] Dataset ready: {out_file} ({out_file.stat().st_size / 1e9:.2f} GB)")
     return out_file
 
@@ -971,12 +1026,15 @@ def interleave_blended_dataset(
     tactical_blend: float,
 ) -> Path:
     """Interleave primary (1 - tactical_blend) and tactical (tactical_blend) in 32-byte record chunks."""
-    if out_file.exists() and out_file.stat().st_size == primary_file.stat().st_size + tactical_file.stat().st_size:
+    expected_size = primary_file.stat().st_size + tactical_file.stat().st_size
+    if out_file.exists() and out_file.stat().st_size == expected_size:
         print(f"[Blend] Reusing blended dataset: {out_file}")
+        primary_file.unlink(missing_ok=True)
+        tactical_file.unlink(missing_ok=True)
         return out_file
 
     # Block ratio in 1,000-record groups (e.g., 850 primary + 150 tactical = 32 KB, 16x finer than 16,384 batch)
-    tac_n = max(1, round(100 * tactical_blend))
+    tac_n = min(99, max(1, round(100 * tactical_blend)))
     pri_n = 100 - tac_n
     pri_chunk = pri_n * 10 * BULLET_RECORD_BYTES
     tac_chunk = tac_n * 10 * BULLET_RECORD_BYTES
@@ -1003,9 +1061,21 @@ def interleave_blended_dataset(
     return out_file
 
 
+def _check_disk_space(data_dir: Path, required_bytes: int, label: str) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    free_bytes = shutil.disk_usage(data_dir).free
+    print(f"[Disk] Free space in {data_dir}: {free_bytes / 1e9:.1f} GB (peak needed ~{required_bytes / 1e9:.1f} GB for {label})")
+    if free_bytes < required_bytes:
+        print(
+            f"[Disk] WARNING: Low disk space ({free_bytes / 1e9:.1f} GB free < {required_bytes / 1e9:.1f} GB peak). "
+            "Training may fail with ENOSPC during blend/streaming unless --positions is reduced or --tactical-blend 0 is used."
+        )
+
+
 def download_datasets(env: dict, args: argparse.Namespace) -> tuple[Path, Path | None]:
     data_dir: Path = args.data_dir
     train_path = data_dir / "train.data"
+    val_bytes = args.val_positions * BULLET_RECORD_BYTES
 
     if args.tactical_urls and args.tactical_blend > 0.0:
         tac_pos = max(len(args.tactical_urls), int(round(args.positions * args.tactical_blend)))
@@ -1017,11 +1087,18 @@ def download_datasets(env: dict, args: argparse.Namespace) -> tuple[Path, Path |
 
         if train_path.exists() and train_path.stat().st_size == expected_total:
             print(f"[TrainData] Reusing existing blended dataset ({train_path.stat().st_size / 1e9:.2f} GB): {train_path}")
+            for leftover in ("train_primary.data", "train_tactical.data", "train.data.blend.tmp"):
+                (data_dir / leftover).unlink(missing_ok=True)
         else:
+            # Peak during blend: primary + tactical + train.data.blend.tmp (~2x expected_total) + val
+            _check_disk_space(data_dir, expected_total * 2 + val_bytes, "blended train + val")
             pri_file = stream_shards(env, data_dir / "train_primary.data", args.dataset_urls, pri_pos, "PrimaryData")
             tac_file = stream_shards(env, data_dir / "train_tactical.data", args.tactical_urls, tac_pos, "TacticalData")
             train_path = interleave_blended_dataset(pri_file, tac_file, train_path, args.tactical_blend)
     else:
+        expected_total = (args.positions // len(args.dataset_urls)) * len(args.dataset_urls) * BULLET_RECORD_BYTES
+        if not (train_path.exists() and train_path.stat().st_size == expected_total):
+            _check_disk_space(data_dir, int(expected_total * 1.15) + val_bytes, "train + val")
         train_path = stream_shards(env, train_path, args.dataset_urls, args.positions, "TrainData")
 
     val_path: Path | None = None
@@ -1271,7 +1348,7 @@ def write_clean_nnue(src_quantised_bin: Path, dst_nnue: Path) -> dict[str, tuple
     header = build_v6_header(payload)
 
     dst_nnue.parent.mkdir(parents=True, exist_ok=True)
-    tmp_dst = dst_nnue.with_suffix(".nnue.tmp")
+    tmp_dst = dst_nnue.with_name(dst_nnue.name + ".tmp")
     tmp_dst.write_bytes(header + payload)
     tmp_dst.replace(dst_nnue)
     return stats
@@ -1295,9 +1372,8 @@ def average_swa_nnues(nnue_paths: list[Path], dst_nnue: Path) -> dict[str, tuple
     accum = [[0] * count for _, count, _ in specs]
 
     for p in nnue_paths:
+        parse_and_verify_v6_nnue(p)
         data = p.read_bytes()
-        if len(data) != TOTAL_NNUE_BYTES:
-            raise RuntimeError(f"SWA input {p} has invalid size {len(data):,}")
         off = HEADER_BYTES
         for idx, (tc, _, nbytes) in enumerate(specs):
             arr = array.array(tc)
@@ -1320,10 +1396,21 @@ def average_swa_nnues(nnue_paths: list[Path], dst_nnue: Path) -> dict[str, tuple
     stats = _verify_payload_bounds(payload, f"SWA({n} nets)")
     header = build_v6_header(payload)
     dst_nnue.parent.mkdir(parents=True, exist_ok=True)
-    tmp_dst = dst_nnue.with_suffix(".nnue.tmp")
+    tmp_dst = dst_nnue.with_name(dst_nnue.name + ".tmp")
     tmp_dst.write_bytes(header + payload)
     tmp_dst.replace(dst_nnue)
     return stats
+
+
+_SYNC_LOCK = threading.Lock()
+
+
+def _atomic_copy2(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dst = dst.with_name(f".{dst.name}.tmp")
+    tmp_dst.unlink(missing_ok=True)
+    shutil.copy2(src, tmp_dst)
+    tmp_dst.replace(dst)
 
 
 def export_periodic_checkpoints(
@@ -1352,7 +1439,7 @@ def export_periodic_checkpoints(
         if drive_enabled:
             drive_nnue = drive_exports_dir / out_name
             if not drive_nnue.exists() or drive_nnue.stat().st_size != TOTAL_NNUE_BYTES:
-                shutil.copy2(local_nnue, drive_nnue)
+                _atomic_copy2(local_nnue, drive_nnue)
                 print(f"[Backup] Exported '{out_name}' to Google Drive.", flush=True)
 
         exported.append(local_nnue)
@@ -1365,24 +1452,25 @@ def sync_checkpoints_to_drive(
     drive_enabled: bool,
     net_id: str = NET_ID,
 ) -> None:
-    export_periodic_checkpoints(ckpt_dir, exports_dir, drive_enabled, net_id=net_id)
-    if not drive_enabled or not ckpt_dir.exists():
-        return
-    DRIVE_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    for entry in ckpt_dir.iterdir():
-        if not entry.is_dir() or not is_resumable_checkpoint(entry):
-            continue
-        dst = DRIVE_BACKUP_DIR / entry.name
-        if dst.exists() and is_resumable_checkpoint(dst):
-            continue
-        tmp_dst = DRIVE_BACKUP_DIR / f".{entry.name}.tmp"
-        if tmp_dst.exists():
-            shutil.rmtree(tmp_dst, ignore_errors=True)
-        shutil.copytree(entry, tmp_dst)
-        if dst.exists():
-            shutil.rmtree(dst, ignore_errors=True)
-        tmp_dst.rename(dst)
-        print(f"\n[Backup] Synced resumable checkpoint '{entry.name}' to Google Drive.", flush=True)
+    with _SYNC_LOCK:
+        export_periodic_checkpoints(ckpt_dir, exports_dir, drive_enabled, net_id=net_id)
+        if not drive_enabled or not ckpt_dir.exists():
+            return
+        DRIVE_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        for entry in ckpt_dir.iterdir():
+            if not entry.is_dir() or not is_resumable_checkpoint(entry):
+                continue
+            dst = DRIVE_BACKUP_DIR / entry.name
+            if dst.exists() and is_resumable_checkpoint(dst):
+                continue
+            tmp_dst = DRIVE_BACKUP_DIR / f".{entry.name}.tmp"
+            if tmp_dst.exists():
+                shutil.rmtree(tmp_dst, ignore_errors=True)
+            shutil.copytree(entry, tmp_dst)
+            if dst.exists():
+                shutil.rmtree(dst, ignore_errors=True)
+            tmp_dst.rename(dst)
+            print(f"\n[Backup] Synced resumable checkpoint '{entry.name}' to Google Drive.", flush=True)
 
 
 def export_final_and_swa(
@@ -1412,9 +1500,9 @@ def export_final_and_swa(
         fname = f"{net_id}_sb{sb:03d}.nnue"
         local_p = exports_dir / fname
         drive_p = drive_exports_dir / fname
-        if local_p.exists():
+        if local_p.is_file() and local_p.stat().st_size == TOTAL_NNUE_BYTES:
             swa_candidates.append(local_p)
-        elif drive_enabled and drive_p.exists():
+        elif drive_enabled and drive_p.is_file() and drive_p.stat().st_size == TOTAL_NNUE_BYTES:
             swa_candidates.append(drive_p)
     swa_nnue = output_nnue.with_name(f"{net_id}_swa.nnue")
     if len(swa_candidates) >= 2:
@@ -1427,9 +1515,9 @@ def export_final_and_swa(
 
     if drive_enabled:
         DRIVE_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(output_nnue, DRIVE_BACKUP_DIR / output_nnue.name)
+        _atomic_copy2(output_nnue, DRIVE_BACKUP_DIR / output_nnue.name)
         if swa_nnue.exists():
-            shutil.copy2(swa_nnue, DRIVE_BACKUP_DIR / swa_nnue.name)
+            _atomic_copy2(swa_nnue, DRIVE_BACKUP_DIR / swa_nnue.name)
         print(f"[Export] Copied final & SWA nets to Google Drive: {DRIVE_BACKUP_DIR}")
 
     print("\n[Selection] Recommended top-checkpoint gauntlet candidates:")
@@ -1524,6 +1612,50 @@ def run_self_test() -> None:
         assert f"quantise::<i32>({L1B_SCALE})" in rs
         assert f"quantise::<i32>({L2B_SCALE})" in rs
 
+        # 6. Blended dataset interleaving + cleanup check
+        pri_f = tdir / "train_primary.data"
+        tac_f = tdir / "train_tactical.data"
+        blend_out = tdir / "train.data"
+        pri_rec = b"P" * BULLET_RECORD_BYTES
+        tac_rec = b"T" * BULLET_RECORD_BYTES
+        pri_f.write_bytes(pri_rec * 8500)
+        tac_f.write_bytes(tac_rec * 1500)
+        interleave_blended_dataset(pri_f, tac_f, blend_out, 0.15)
+        assert not pri_f.exists() and not tac_f.exists(), "Source files must be cleaned up after blend"
+        b_data = blend_out.read_bytes()
+        assert len(b_data) == 10000 * BULLET_RECORD_BYTES
+        assert b_data[: 850 * BULLET_RECORD_BYTES] == pri_rec * 850
+        assert b_data[850 * BULLET_RECORD_BYTES : 1000 * BULLET_RECORD_BYTES] == tac_rec * 150
+
+        # 7. install_deps() rustup shim recovery check (mocked)
+        from unittest import mock
+
+        calls: list[str] = []
+        rustc_attempts = {"n": 0}
+
+        def fake_subproc_run(cmd, **kwargs):
+            rustc_attempts["n"] += 1
+            if rustc_attempts["n"] == 1:
+                raise subprocess.CalledProcessError(1, cmd, stderr="rustup could not choose a version of rustc")
+            return subprocess.CompletedProcess(cmd, 0, stdout="rustc 1.88.0 (abc 2025-01-01)\n", stderr="")
+
+        def fake_which(name, path=None):
+            if name in ("zstd", "curl", "git", "rustup"):
+                return f"/usr/bin/{name}"
+            if name == "cargo":
+                return "/root/.cargo/bin/cargo" if rustc_attempts["n"] >= 1 else None
+            return None
+
+        with (
+            mock.patch.object(shutil, "which", side_effect=fake_which),
+            mock.patch.object(subprocess, "run", side_effect=fake_subproc_run),
+            mock.patch(__name__ + ".run", side_effect=lambda cmd, env=None, check=True: calls.append(cmd) or 0),
+        ):
+            install_deps({"PATH": "/usr/bin"})
+        assert any("rustup toolchain install stable && rustup default stable" in c for c in calls), (
+            f"Expected rustup toolchain install fallback, got: {calls}"
+        )
+
     print(f"[SelfTest] ALL PASSED! (stats_a l0w={stats_a['l0w']}, l1w={stats_a['l1w']}, calibrated_S={solved_s})")
 
 
@@ -1582,9 +1714,15 @@ def main(argv: list[str] | None = None) -> None:
             sb, ckpt_path = chosen
             if ckpt_path.parent != ckpt_dir:
                 local_copy = ckpt_dir / ckpt_path.name
-                if not local_copy.exists():
+                if not local_copy.exists() or not is_resumable_checkpoint(local_copy):
                     print(f"[Resume] Restoring '{ckpt_path.name}' from Drive to local SSD...")
-                    shutil.copytree(ckpt_path, local_copy)
+                    tmp_restore = ckpt_dir / f".{ckpt_path.name}.restore_tmp"
+                    if tmp_restore.exists():
+                        shutil.rmtree(tmp_restore, ignore_errors=True)
+                    shutil.copytree(ckpt_path, tmp_restore)
+                    if local_copy.exists():
+                        shutil.rmtree(local_copy, ignore_errors=True)
+                    tmp_restore.replace(local_copy)
                 ckpt_path = local_copy
             start_superbatch = sb + 1
             resume_ckpt = str(ckpt_path)
@@ -1617,7 +1755,7 @@ def main(argv: list[str] | None = None) -> None:
         run(f"'{binary}'", env=train_env)
     finally:
         stop_sync.set()
-        sync_thread.join(timeout=5.0)
+        sync_thread.join(timeout=30.0)
         sync_checkpoints_to_drive(ckpt_dir, exports_dir, drive_enabled, net_id=args.net_id)
 
     elapsed = time.time() - t0
