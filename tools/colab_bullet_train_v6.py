@@ -844,10 +844,16 @@ fn main() {{
 
     if let Ok(ckpt_path) = std::env::var("RESUME_CHECKPOINT") {{
         if !ckpt_path.is_empty() {{
-            println!("Resuming optimiser & weights from checkpoint: {{ckpt_path}}");
+            let opt_subdir = format!("{{ckpt_path}}/optimiser_state");
+            let load_dir = if std::path::Path::new(&opt_subdir).join("weights.bin").exists() {{
+                opt_subdir
+            }} else {{
+                ckpt_path.clone()
+            }};
+            println!("Resuming optimiser & weights from checkpoint: {{load_dir}}");
             trainer
                 .optimiser
-                .load_from_checkpoint(&ckpt_path)
+                .load_from_checkpoint(&load_dir)
                 .expect("Failed to load checkpoint");
         }}
     }}
@@ -1146,10 +1152,23 @@ def is_exportable_checkpoint(ckpt_dir: Path) -> bool:
     return q.is_file() and _valid_quantised_size(q.stat().st_size)
 
 
+def _has_complete_opt_files(opt_dir: Path) -> bool:
+    for fname in ("weights.bin", "momentum.bin", "velocity.bin"):
+        p = opt_dir / fname
+        if not p.is_file() or p.stat().st_size == 0:
+            return False
+    return True
+
+
 def is_resumable_checkpoint(ckpt_dir: Path) -> bool:
-    """True if checkpoint has weights (raw.bin/weights.bin) and complete optimizer state."""
+    """True if checkpoint has weights and complete optimizer state (supports optimiser_state/ subdir)."""
     if not ckpt_dir.is_dir():
         return False
+    opt_state = ckpt_dir / "optimiser_state"
+    if opt_state.is_dir() and _has_complete_opt_files(opt_state):
+        return True
+    if _has_complete_opt_files(ckpt_dir):
+        return True
     raw_w = ckpt_dir / "raw.bin"
     legacy_w = ckpt_dir / "weights.bin"
     has_weights = (raw_w.is_file() and raw_w.stat().st_size > 0) or (
@@ -1157,14 +1176,7 @@ def is_resumable_checkpoint(ckpt_dir: Path) -> bool:
     )
     if not has_weights:
         return False
-    mom = ckpt_dir / "momentum.bin"
-    vel = ckpt_dir / "velocity.bin"
-    if mom.is_file() and mom.stat().st_size > 0 and vel.is_file() and vel.stat().st_size > 0:
-        return True
-    opt_state = ckpt_dir / "optimiser_state"
     if opt_state.is_file() and opt_state.stat().st_size > 0:
-        return True
-    if opt_state.is_dir() and any(p.is_file() and p.stat().st_size > 0 for p in opt_state.iterdir()):
         return True
     adamw = ckpt_dir / "adamw.bin"
     return adamw.is_file() and adamw.stat().st_size > 0
