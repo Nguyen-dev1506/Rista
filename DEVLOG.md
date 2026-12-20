@@ -4,7 +4,7 @@ Engineering changelog, milestone benchmarks, and operational post-mortems for **
 
 ---
 
-## 1. Version & Architecture Progression (`1.0` → `6.0`)
+## 1. Version & Architecture Progression (`1.0` → `6.1`)
 
 | Version / Branch | Date | Core Architecture & Changes | Verified Benchmarks / Elo |
 | :--- | :--- | :--- | :--- |
@@ -13,6 +13,7 @@ Engineering changelog, milestone benchmarks, and operational post-mortems for **
 | **Rista 4.0 → 5.1** | `2026-12-02` → `12-17` | Transitioned to AVX2 SCReLU NNUE `(768*8 -> 512) x 2 -> 8`, Finny Table, Lazy SMP multithreading. | Cumulative `4.0 → 5.1` gain: **`+96.69 Elo`** (`+50.37` + `+22.96` + `+23.36`, `1+0.02`, 1t). Listed on **CCI P-Core**: STC `3202`, LTC `3371`, VLTC `3455`. |
 | **Rista 5.2** (`main`) | `2026-12-18` | Patch 1 (`Early quiescence`, `+2.78 Elo`) + Patch 2 (`Low-time reserve <= 130 ms`, `+19.13 Elo`, `LOS 99.84%`); `uci_torture_test.py` `10/10`. | Defeated **Eleanor 4.1** (`+32.8 ± 15.5 Elo` over 1,000 games), estimated **`~3622 CCRL Elo`**. |
 | **Rista 6.0** (`main`, `v6.0`) | `2026-12-19` | Upgraded NNUE to **v5 `(768*8 -> 768) x 2 -> 8` SCReLU** (`9,463,312` bytes); trained on `1B` S2 positions (`200` superbatches) on Colab NVIDIA L4 (`~2.85M pos/sec`). | **PASS SPRT `[0, 10]`** vs `Rista 5.2`: **`+26.36 ± 13.56 Elo`** (`964` games: `277W-204L-483D`, `53.79%`, `LOS 99.99%`, `LLR +2.98`); `uci_torture_test.py` `10/10`; est. **`~3648 CCRL Elo`**. |
+| **Rista 6.1** (`main`, `v6.1`) | `2026-12-20` | **NNUE Evaluation Scaling** (`src/eval.cpp`): drawish minor-piece pawnless endgame `/ 8`, pure Opposite-Colored Bishops (OCB) scaling (`128 + 16*min(8, pawn_diff) / 256`), gentle `npm` scaling (`(310 + npm) / 372`), and smooth 50-move rule tapering (`half_moves > 10`). | **`+4.22 ± 8.89 Elo`** vs `Rista 6.0` (`2,140` games: `536W-510L-1094D`, `50.61%`, `LOS 82.42%`, `LLR +0.35`, `Ptnml [21,277,464,271,37]`); `regression_gate.py` `7/7 PASSED`. |
 
 ---
 
@@ -39,3 +40,7 @@ Engineering changelog, milestone benchmarks, and operational post-mortems for **
 
 6. **Synchronized C++ & NNUE Architecture Updates:**
    - *Guardrail:* Any change to hidden layer width or bucket layout must update `NNUE::HIDDEN_SIZE` (`src/nnue.h`), `RAW_NET_BYTES` / `.incbin` (`src/nnue.cpp`), and default `EvalFile` (`src/uci.cpp`) in lockstep.
+
+7. **Verify Speed Optimizations Across Short & Cold-Cache Searches (`6.1A` Post-Mortem):**
+   - *Incident:* `test-6.1a` (fused Finny refresh, 4× unrolled `update_perspective`, `_mm_prefetch`) verified **1,000/1,000 bit-exact** (`bestmove`, `score`, `nodes`, `pv`) vs `Rista 6.0` and showed `+10.5%` NPS on 16 deep `bench` positions, yet stalled at **`-0.90 ± 10.32 Elo`** over `1,540` games (`1+0.02`, `362W-366L-812D`, `LLR -0.83`). A 1,000-position `depth 7` timing harness (`500` cold + `500` sequential warm) revealed `6.1A` was actually **`-22.65%` to `-43.19%` slower** than `6.0` across short/cold-Finny searches, and `6.1B` vs `6.1A` also dragged (`-12.72 ± 24.89 Elo` at `246` games).
+   - *Guardrail:* Never ship NNUE/SIMD micro-optimizations based solely on a single deep `bench` run. Always benchmark both deep searches **and** 1,000+ short/cold-cache positions (`depth 7`), and discard speed patches (`test-6.1a`) cleanly via `git cherry-pick` onto `main` when they regress real-world blitz NPS.

@@ -8,7 +8,7 @@ Rista is a UCI chess engine written in C++20. I started working on it for fun be
 - Lazy SMP multi-threading with a persistent thread pool
 - Principal Variation Search (PVS) with Null Move Pruning, LMR, Futility Pruning, ProbCut, and Singular Extensions
 - Staged move ordering with 4-way atomic Transposition Table, Killer moves, History, and Correction History
-- AVX2 NNUE evaluation with `(768 * 8 -> 768) x 2 -> 8` SCReLU architecture, mirrored king buckets, and 8 material output buckets (`rista_768_k8_b8.nnue`), plus a classic HCE fallback
+- AVX2 NNUE evaluation with `(768 * 8 -> 768) x 2 -> 8` SCReLU architecture, mirrored king buckets, 8 material output buckets (`rista_768_k8_b8.nnue`), and endgame/material/50-move evaluation scaling, plus a classic HCE fallback
 - Syzygy tablebase probing via Fathom
 
 ## Building

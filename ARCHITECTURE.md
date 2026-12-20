@@ -1,4 +1,4 @@
-# Rista Architecture (`Rista 6.0` / `NNUE v5`)
+# Rista Architecture (`Rista 6.1` / `NNUE v5`)
 
 Rista is a C++20 UCI chess engine with Lazy SMP multithreading, an AVX2 SCReLU NNUE evaluation (`(768 * 8 -> 768)x2 -> 8` introduced in `Rista 6.0`, upgraded from `512` in `Rista 5.2`), a fallback Hand-Crafted Evaluation (HCE), Polyglot opening book support, and Syzygy endgame tablebase probing via Fathom.
 
@@ -60,7 +60,7 @@ flowchart TD
 | `src/movegen.h`, `src/movegen.cpp` | `MoveList` (256-entry stack array), `MoveGen::generate_pseudo_legal()`, `MoveGen::generate_evasions()`. |
 | `src/tt.h`, `src/tt.cpp` | Global `TranspositionTable TT`: 64-byte `TTCluster` (4-way bucket) of lock-free `TTEntry` (`key_xor_data` + `data` atomics), `probe()`, `probe_for_singular()`, `store()`, `probe_move()`. |
 | `src/nnue.h`, `src/nnue.cpp` | AVX2 SCReLU NNUE (`(768 * 8 -> 768)x2 -> 8`, `9,463,312` bytes), `king_bucket_hm()`, `Accumulator`, `DirtyPiece`, `FinnyTable`, `refresh_perspective()`, `apply_dirty_perspective()`, `evaluate()`, optional `EMBED_NNUE`. |
-| `src/eval.h`, `src/eval.cpp` | `Eval::evaluate()`: insufficient material draw checks, NNUE dispatch with 50-move scaling, or tapered HCE with `PawnEntry` cache. |
+| `src/eval.h`, `src/eval.cpp` | `Eval::evaluate()`: insufficient material draw checks, NNUE dispatch with endgame scaling (minor-piece pawnless `/8`, OCB scaling, `npm` scaling, smooth 50-move tapering), or tapered HCE with `PawnEntry` cache. |
 | `src/search.h`, `src/search.cpp` | `Search::start_search()`, Lazy SMP pool (`ThreadData`, `worker_loop`, `run_worker`), `negamax()`, `quiescence()`, `MovePicker`, `see()`, `is_draw()`, `init_LMR()`, `perft()`. |
 | `src/tune.h` | `TUNE_PARAM` / `TUNE_PARAM_CB` macros: `inline constexpr` in normal builds, UCI-exposed `Tune::Param` registry when `-DTUNE_PARAMS` is enabled. |
 | `src/uci.h`, `src/uci.cpp` | `UCI::loop()`: UCI command loop (`uci`, `setoption`, `ucinewgame`, `position`, `go`, `stop`, `perft`, `eval`, `moves`, `d`, `quit`) and time management. |
