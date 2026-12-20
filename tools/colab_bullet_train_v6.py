@@ -505,13 +505,13 @@ def setup_cuda_env() -> dict:
     run("nvidia-smi", env=env)
 
     cuda_path = env.get("CUDA_PATH", "")
-    if not cuda_path or not Path(cuda_path).exists():
+    if not cuda_path or not (Path(cuda_path) / "bin" / "nvcc").exists():
         candidates = [Path("/usr/local/cuda")] + sorted(Path("/usr/local").glob("cuda-*"), reverse=True)
         for cand in candidates:
             if cand.exists() and (cand / "include").exists() and (cand / "bin" / "nvcc").exists():
                 cuda_path = str(cand)
                 break
-        if not cuda_path:
+        if not cuda_path or not Path(cuda_path).exists():
             for cand in candidates:
                 if cand.exists() and (cand / "include").exists():
                     cuda_path = str(cand)
@@ -548,8 +548,25 @@ def _get_rustc_version(env: dict) -> tuple[int, int] | None:
         return None
 
 
+def _has_working_cargo(env: dict) -> bool:
+    try:
+        subprocess.run(
+            ["cargo", "--version"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
+        return True
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return False
+
+
 def install_deps(env: dict) -> dict:
     missing_pkgs = [pkg for pkg in ("zstd", "curl", "git") if shutil.which(pkg, path=env.get("PATH")) is None]
+    if shutil.which("cc", path=env.get("PATH")) is None and shutil.which("gcc", path=env.get("PATH")) is None:
+        missing_pkgs.append("build-essential")
     if missing_pkgs:
         print(f"[Deps] Installing missing packages: {', '.join(missing_pkgs)}...")
         run(f"apt-get update -qq && apt-get install -y -qq {' '.join(missing_pkgs)}", env=env)
@@ -558,7 +575,7 @@ def install_deps(env: dict) -> dict:
     _prepend_env_path(env, "PATH", [str(cargo_bin)])
 
     ver = _get_rustc_version(env)
-    has_cargo = shutil.which("cargo", path=env.get("PATH")) is not None
+    has_cargo = _has_working_cargo(env)
 
     if ver is None or not has_cargo:
         if shutil.which("rustup", path=env.get("PATH")) is not None:
@@ -568,14 +585,17 @@ def install_deps(env: dict) -> dict:
             print("[Rust] Installing rustup (stable)...")
             run("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable", env=env)
         ver = _get_rustc_version(env)
-        has_cargo = shutil.which("cargo", path=env.get("PATH")) is not None
+        has_cargo = _has_working_cargo(env)
 
     if ver is None or not has_cargo:
         raise RuntimeError("Rust toolchain setup failed: rustc or cargo is still unavailable.")
 
     if ver < (1, 87):
         print("[Rust] Version < 1.87, updating via rustup...")
-        run("rustup update stable && rustup default stable", env=env)
+        if shutil.which("rustup", path=env.get("PATH")) is not None:
+            run("rustup update stable && rustup default stable", env=env)
+        else:
+            run("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable", env=env)
 
     run("rustc --version && cargo --version", env=env)
     return env
@@ -1038,7 +1058,7 @@ def interleave_blended_dataset(
     pri_n = 100 - tac_n
     pri_chunk = pri_n * 10 * BULLET_RECORD_BYTES
     tac_chunk = tac_n * 10 * BULLET_RECORD_BYTES
-    tmp_out = out_file.with_suffix(".blend.tmp")
+    tmp_out = out_file.with_name(out_file.name + ".blend.tmp")
     if tmp_out.exists():
         tmp_out.unlink()
 
@@ -1087,7 +1107,7 @@ def download_datasets(env: dict, args: argparse.Namespace) -> tuple[Path, Path |
 
         if train_path.exists() and train_path.stat().st_size == expected_total:
             print(f"[TrainData] Reusing existing blended dataset ({train_path.stat().st_size / 1e9:.2f} GB): {train_path}")
-            for leftover in ("train_primary.data", "train_tactical.data", "train.data.blend.tmp"):
+            for leftover in ("train_primary.data", "train_tactical.data", "train.data.blend.tmp", "train.blend.tmp"):
                 (data_dir / leftover).unlink(missing_ok=True)
         else:
             # Peak during blend: primary + tactical + train.data.blend.tmp (~2x expected_total) + val
@@ -1451,15 +1471,24 @@ def sync_checkpoints_to_drive(
     exports_dir: Path,
     drive_enabled: bool,
     net_id: str = NET_ID,
+    skip_recent_sec: float = 0.0,
 ) -> None:
     with _SYNC_LOCK:
         export_periodic_checkpoints(ckpt_dir, exports_dir, drive_enabled, net_id=net_id)
         if not drive_enabled or not ckpt_dir.exists():
             return
         DRIVE_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        now = time.time()
         for entry in ckpt_dir.iterdir():
             if not entry.is_dir() or not is_resumable_checkpoint(entry):
                 continue
+            if skip_recent_sec > 0.0:
+                latest_mtime = max(
+                    (p.stat().st_mtime for p in entry.iterdir() if p.is_file()),
+                    default=entry.stat().st_mtime,
+                )
+                if now - latest_mtime < skip_recent_sec:
+                    continue
             dst = DRIVE_BACKUP_DIR / entry.name
             if dst.exists() and is_resumable_checkpoint(dst):
                 continue
@@ -1634,16 +1663,22 @@ def run_self_test() -> None:
         rustc_attempts = {"n": 0}
 
         def fake_subproc_run(cmd, **kwargs):
-            rustc_attempts["n"] += 1
-            if rustc_attempts["n"] == 1:
-                raise subprocess.CalledProcessError(1, cmd, stderr="rustup could not choose a version of rustc")
-            return subprocess.CompletedProcess(cmd, 0, stdout="rustc 1.88.0 (abc 2025-01-01)\n", stderr="")
+            if cmd[0] == "rustc":
+                rustc_attempts["n"] += 1
+                if rustc_attempts["n"] == 1:
+                    raise subprocess.CalledProcessError(1, cmd, stderr="rustup could not choose a version of rustc")
+                return subprocess.CompletedProcess(cmd, 0, stdout="rustc 1.88.0 (abc 2025-01-01)\n", stderr="")
+            if cmd[0] == "cargo":
+                if rustc_attempts["n"] <= 1:
+                    raise subprocess.CalledProcessError(1, cmd, stderr="rustup could not choose a version of cargo")
+                return subprocess.CompletedProcess(cmd, 0, stdout="cargo 1.88.0 (abc 2025-01-01)\n", stderr="")
+            raise FileNotFoundError(cmd[0])
 
         def fake_which(name, path=None):
-            if name in ("zstd", "curl", "git", "rustup"):
+            if name in ("zstd", "curl", "git", "cc", "rustup"):
                 return f"/usr/bin/{name}"
             if name == "cargo":
-                return "/root/.cargo/bin/cargo" if rustc_attempts["n"] >= 1 else None
+                return "/root/.cargo/bin/cargo"
             return None
 
         with (
@@ -1742,7 +1777,9 @@ def main(argv: list[str] | None = None) -> None:
     def backup_loop() -> None:
         while not stop_sync.wait(30.0):
             try:
-                sync_checkpoints_to_drive(ckpt_dir, exports_dir, drive_enabled, net_id=args.net_id)
+                sync_checkpoints_to_drive(
+                    ckpt_dir, exports_dir, drive_enabled, net_id=args.net_id, skip_recent_sec=2.0
+                )
             except Exception as exc:
                 print(f"\n[Backup] Warning: {exc}", flush=True)
 
