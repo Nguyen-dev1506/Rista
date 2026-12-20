@@ -2,7 +2,9 @@
 #include <algorithm>
 #include "board.h"
 #include "search.h"
+#ifdef TUNE_PARAMS
 #include "tune.h"
+#endif
 #include "movegen.h"
 #include "tt.h"
 #include <iostream>
