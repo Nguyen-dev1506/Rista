@@ -884,16 +884,30 @@ def stream_shards(
         f"({target_bytes_total / 1e9:.2f} GB) across {len(urls)} shard(s)..."
     )
 
+    from concurrent.futures import ThreadPoolExecutor
+
     max_retries = 3
-    for idx, url in enumerate(urls, start=1):
-        part_file = out_file.parent / f"{out_file.stem}_shard_{idx}.data"
-        print(f"[{label}] Shard {idx}/{len(urls)}: {url}")
+    max_workers = min(4, len(urls))
+    print_lock = threading.Lock()
+    part_files = [out_file.parent / f"{out_file.stem}_shard_{idx}.data" for idx in range(1, len(urls) + 1)]
+
+    def _download_shard(idx: int, url: str, part_file: Path) -> None:
+        if part_file.exists() and part_file.stat().st_size == bytes_per_shard:
+            with print_lock:
+                print(f"[{label}] Shard {idx}/{len(urls)} already complete ({bytes_per_shard / 1e9:.2f} GB).", flush=True)
+            return
+
+        with print_lock:
+            print(f"[{label}] Shard {idx}/{len(urls)} starting: {url}", flush=True)
 
         for attempt in range(1, max_retries + 1):
             if part_file.exists():
                 part_file.unlink()
 
-            cmd = f"curl -fSL '{url}' | zstd -dc | head -c {bytes_per_shard} > '{part_file}'"
+            cmd = (
+                f"curl -fSL --connect-timeout 20 --speed-limit 65536 --speed-time 30 "
+                f"--retry 3 --retry-delay 5 '{url}' | zstd -dc | head -c {bytes_per_shard} > '{part_file}'"
+            )
             proc = subprocess.Popen(
                 ["bash", "-lc", cmd],
                 stdout=subprocess.DEVNULL,
@@ -905,35 +919,45 @@ def stream_shards(
             last_report = time.time()
             while proc.poll() is None:
                 time.sleep(2.0)
-                if time.time() - last_report >= 5.0 and part_file.exists():
+                if time.time() - last_report >= 10.0 and part_file.exists():
                     written = part_file.stat().st_size
                     pct = (written / bytes_per_shard) * 100.0
-                    print(
-                        f"  [{label}] Shard {idx} progress: {written / 1e9:.2f} / {bytes_per_shard / 1e9:.2f} GB ({pct:.1f}%)",
-                        flush=True,
-                    )
+                    with print_lock:
+                        print(
+                            f"  [{label}] Shard {idx}/{len(urls)}: {written / 1e9:.2f} / {bytes_per_shard / 1e9:.2f} GB ({pct:.1f}%)",
+                            flush=True,
+                        )
                     last_report = time.time()
 
             _, stderr_out = proc.communicate()
             actual = part_file.stat().st_size if part_file.exists() else 0
             if actual == bytes_per_shard:
-                break
+                with print_lock:
+                    print(f"  [{label}] Shard {idx}/{len(urls)} done ({actual / 1e9:.2f} GB).", flush=True)
+                return
 
-            print(
-                f"  [{label}] Attempt {attempt}/{max_retries} incomplete "
-                f"(got {actual:,} / {bytes_per_shard:,} bytes). "
-                f"stderr: {(stderr_out or '').strip()[:300]}",
-                flush=True,
-            )
+            with print_lock:
+                print(
+                    f"  [{label}] Shard {idx} attempt {attempt}/{max_retries} incomplete "
+                    f"(got {actual:,} / {bytes_per_shard:,} bytes). "
+                    f"stderr: {(stderr_out or '').strip()[:300]}",
+                    flush=True,
+                )
             if attempt == max_retries:
                 raise RuntimeError(
                     f"{label} shard {idx} failed after {max_retries} attempts: got {actual} bytes, expected {bytes_per_shard}"
                 )
             time.sleep(3.0)
 
-        with open(tmp_file, "ab") as dst, open(part_file, "rb") as src:
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(_download_shard, idx, url, pf) for idx, (url, pf) in enumerate(zip(urls, part_files), start=1)]
+        for fut in futures:
+            fut.result()
+
+    for pf in part_files:
+        with open(tmp_file, "ab") as dst, open(pf, "rb") as src:
             shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
-        part_file.unlink()
+        pf.unlink()
 
     tmp_file.rename(out_file)
     print(f"[{label}] Dataset ready: {out_file} ({out_file.stat().st_size / 1e9:.2f} GB)")
