@@ -1,6 +1,6 @@
-# Rista Architecture (`Rista 6.1` / `NNUE v5`)
+# Rista Architecture (`Rista 7.0` / `NNUE v5`)
 
-Rista is a C++20 UCI chess engine with Lazy SMP multithreading, an AVX2 SCReLU NNUE evaluation (`(768 * 8 -> 768)x2 -> 8` introduced in `Rista 6.0`, upgraded from `512` in `Rista 5.2`), a fallback Hand-Crafted Evaluation (HCE), Polyglot opening book support, and Syzygy endgame tablebase probing via Fathom.
+Rista is a C++20 UCI chess engine with Lazy SMP multithreading, an AVX2 SCReLU NNUE evaluation (`(768 * 8 -> 768)x2 -> 8` introduced in `Rista 6.0`, scaled in `Rista 6.1`, and paired with the `Rista 7.0` search/TT overhaul featuring 1024-scaled LMR, lazy staged `MovePicker`, QSearch TT, 4-ply continuation history, and `minor`/`1-ply` correction history), a fallback Hand-Crafted Evaluation (HCE), Polyglot opening book support, and Syzygy endgame tablebase probing via Fathom.
 
 Build configuration is defined in `Makefile` (`g++ -O3 -Wall -Wextra -std=c++20 -march=native -pthread -Isrc`):
 - `EMBED_NNUE=1` adds `-DEMBED_NNUE` (embeds `rista_768_k8_b8.nnue` into `.rdata`/`.rodata`).

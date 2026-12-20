@@ -4,7 +4,7 @@ Engineering changelog, milestone benchmarks, and operational post-mortems for **
 
 ---
 
-## 1. Version & Architecture Progression (`1.0` → `7.0-dev`)
+## 1. Version & Architecture Progression (`1.0` → `7.0`)
 
 | Version / Branch | Date | Core Architecture & Changes | Verified Benchmarks / Elo |
 | :--- | :--- | :--- | :--- |
@@ -14,7 +14,7 @@ Engineering changelog, milestone benchmarks, and operational post-mortems for **
 | **Rista 5.2** (`main`) | `2026-12-18` | Patch 1 (`Early quiescence`, `+2.78 Elo`) + Patch 2 (`Low-time reserve <= 130 ms`, `+19.13 Elo`, `LOS 99.84%`); `uci_torture_test.py` `10/10`. | Defeated **Eleanor 4.1** (`+32.8 ± 15.5 Elo` over 1,000 games), estimated **`~3622 CCRL Elo`**. |
 | **Rista 6.0** (`main`, `v6.0`) | `2026-12-19` | Upgraded NNUE to **v5 `(768*8 -> 768) x 2 -> 8` SCReLU** (`9,463,312` bytes); trained on `1B` S2 positions (`200` superbatches) on Colab NVIDIA L4 (`~2.85M pos/sec`). | **PASS SPRT `[0, 10]`** vs `Rista 5.2`: **`+26.36 ± 13.56 Elo`** (`964` games: `277W-204L-483D`, `53.79%`, `LOS 99.99%`, `LLR +2.98`); `uci_torture_test.py` `10/10`; est. **`~3648 CCRL Elo`**. |
 | **Rista 6.1** (`main`, `v6.1`) | `2026-12-20` | **NNUE Evaluation Scaling** (`src/eval.cpp`): drawish minor-piece pawnless endgame `/ 8`, pure Opposite-Colored Bishops (OCB) scaling (`128 + 16*min(8, pawn_diff) / 256`), gentle `npm` scaling (`(310 + npm) / 372`), and smooth 50-move rule tapering (`half_moves > 10`). | **`+4.22 ± 8.89 Elo`** vs `Rista 6.0` (`2,140` games: `536W-510L-1094D`, `50.61%`, `LOS 82.42%`, `LLR +0.35`, `Ptnml [21,277,464,271,37]`); `regression_gate.py` `7/7 PASSED`. |
-| **Rista 7.0 S0–S3** (`test-7.0-s23`, `a4f996d`) | `2026-12-20` | **Stage 0–3 Search & TT Overhaul:** `bench` + cold `d7`, `half_moves=0` null-move fix, `int64_t` clock + `movetime` overhead, `root_depth*2` extension unblocking + `double_exts < 6`, 1024-scaled LMR + `do_deeper`/`do_shallower`, lazy staged `MovePicker`, QSearch TT caching, 4-ply `cont_history`, capture malus, `[piece][to]` countermove, `minor`/`1-ply` `corr_hist` (excluding `Q_PROMO`), and TT `tt_pv`/age/50-move precision. | **H1 ACCEPTED SPRT `[0.00, 10.00]`** vs `Rista 6.1` (`1+0.02`, `1t`, `16MB`, `UHO_Lichess_4852_v1.epd`): **`+52.51 ± 18.95 Elo`** (`nElo +89.41 ± 31.75`, `460` games: `147W-78L-235D`, `57.50%`, `LOS 100.00%`, `LLR 2.95 (100.2%)`, `DrawRatio 45.22%`, `PairsRatio 2.71`, `Ptnml [3, 31, 104, 78, 14]`, `00:05:44`). |
+| **Rista 7.0** (`main`, `v7.0`) | `2026-12-20` | **Stage 0–3 Search & TT Overhaul:** `bench` + cold `d7`, `half_moves=0` null-move fix, `int64_t` clock + `movetime` overhead, 1024-scaled LMR + `do_deeper`/`do_shallower`, lazy staged `MovePicker`, QSearch TT caching, 4-ply `cont_history`, capture malus, `[piece][to]` countermove, `minor`/`1-ply` `corr_hist` (excluding `Q_PROMO`), and TT `tt_pv`/age/50-move precision. | **H1 ACCEPTED SPRT `[0.00, 10.00]`** vs `Rista 6.1` (`1+0.02`, `1t`, `16MB`, `UHO_Lichess_4852_v1.epd`): **`+52.51 ± 18.95 Elo`** (`nElo +89.41 ± 31.75`, `460` games: `147W-78L-235D`, `57.50%`, `LOS 100.00%`, `LLR 2.95 (100.2%)`, `DrawRatio 45.22%`, `PairsRatio 2.71`, `Ptnml [3, 31, 104, 78, 14]`, `00:05:44`); est. **`~3700 CCRL Elo`**. |
 
 ---
 
