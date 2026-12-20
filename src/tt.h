@@ -35,10 +35,10 @@ public:
     void clear();
     void new_search() { current_age = (current_age + 1) & 31; }
 
-    bool probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int ply);
-    bool probe_for_singular(U64 key, int& tt_depth, int& tt_score, TTFlag& tt_flag, int ply);
+    bool probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int& tt_depth, int ply);
     void store(U64 key, int depth, int score, TTFlag flag, uint16_t best_move, int eval, bool tt_pv = false);
     uint16_t probe_move(U64 key);
+    int hashfull() const;
 
     inline void prefetch(U64 key) const {
         if (num_clusters > 0) {

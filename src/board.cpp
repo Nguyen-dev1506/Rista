@@ -118,6 +118,12 @@ bool Board::set_fen(const std::string& fen) {
     int new_mg[2] = {0, 0};
     int new_eg[2] = {0, 0};
     int new_phase = 0;
+    int new_npm = 0;
+    uint8_t new_pawn_cnt[2] = {0, 0};
+    uint8_t new_minor_cnt[2] = {0, 0};
+    uint8_t new_bishop_cnt[2] = {0, 0};
+    uint8_t new_major_cnt[2] = {0, 0};
+    uint8_t new_total_pieces = 0;
 
     int r = 7, c = 0;
     for (char ch : board_part) {
@@ -151,6 +157,12 @@ bool Board::set_fen(const std::string& fen) {
             if (pt == KNIGHT || pt == BISHOP) new_phase += 1;
             else if (pt == ROOK) new_phase += 2;
             else if (pt == QUEEN) new_phase += 4;
+            new_total_pieces++;
+            if (pt == PAWN) new_pawn_cnt[pc]++;
+            else if (pt == KNIGHT) { new_minor_cnt[pc]++; new_npm += 3; }
+            else if (pt == BISHOP) { new_minor_cnt[pc]++; new_bishop_cnt[pc]++; new_npm += 3; }
+            else if (pt == ROOK) { new_major_cnt[pc]++; new_npm += 5; }
+            else if (pt == QUEEN) { new_major_cnt[pc]++; new_npm += 9; }
             c++;
         }
     }
@@ -229,6 +241,12 @@ bool Board::set_fen(const std::string& fen) {
     mg_val[WHITE] = new_mg[WHITE]; mg_val[BLACK] = new_mg[BLACK];
     eg_val[WHITE] = new_eg[WHITE]; eg_val[BLACK] = new_eg[BLACK];
     game_phase = new_phase;
+    npm = new_npm;
+    pawn_cnt[WHITE] = new_pawn_cnt[WHITE]; pawn_cnt[BLACK] = new_pawn_cnt[BLACK];
+    minor_cnt[WHITE] = new_minor_cnt[WHITE]; minor_cnt[BLACK] = new_minor_cnt[BLACK];
+    bishop_cnt[WHITE] = new_bishop_cnt[WHITE]; bishop_cnt[BLACK] = new_bishop_cnt[BLACK];
+    major_cnt[WHITE] = new_major_cnt[WHITE]; major_cnt[BLACK] = new_major_cnt[BLACK];
+    total_pieces = new_total_pieces;
 
     compute_hash();
     if (accum_history.size() < state_history.size()) {
@@ -295,6 +313,16 @@ void Board::copy_from(const Board& src) {
     eg_val[0] = src.eg_val[0];
     eg_val[1] = src.eg_val[1];
     game_phase = src.game_phase;
+    npm = src.npm;
+    pawn_cnt[0] = src.pawn_cnt[0];
+    pawn_cnt[1] = src.pawn_cnt[1];
+    minor_cnt[0] = src.minor_cnt[0];
+    minor_cnt[1] = src.minor_cnt[1];
+    bishop_cnt[0] = src.bishop_cnt[0];
+    bishop_cnt[1] = src.bishop_cnt[1];
+    major_cnt[0] = src.major_cnt[0];
+    major_cnt[1] = src.major_cnt[1];
+    total_pieces = src.total_pieces;
     state_ply = src.state_ply;
 
     size_t needed = static_cast<size_t>(src.state_ply + 130);
@@ -379,7 +407,12 @@ void Board::make_move(Move m) {
     state_history[hist_idx] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {non_pawn_key[WHITE], non_pawn_key[BLACK]},
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
-                                game_phase, EMPTY_PIECE};
+                                game_phase, npm,
+                                {pawn_cnt[WHITE], pawn_cnt[BLACK]},
+                                {minor_cnt[WHITE], minor_cnt[BLACK]},
+                                {bishop_cnt[WHITE], bishop_cnt[BLACK]},
+                                {major_cnt[WHITE], major_cnt[BLACK]},
+                                total_pieces, EMPTY_PIECE};
     accum_history[hist_idx + 1].gen[WHITE] = 0;
     accum_history[hist_idx + 1].gen[BLACK] = 0;
     NNUE::DirtyPiece& dp = dirty_history[hist_idx + 1];
@@ -435,6 +468,13 @@ void Board::make_move(Move m) {
         if (piece_type(captured) == PAWN) pawn_key ^= Zobrist::piece_keys[captured][to];
         else non_pawn_key[them] ^= Zobrist::piece_keys[captured][to];
         if (!use_nnue) remove_piece_value(captured, to);
+        total_pieces--;
+        PieceType cap_pt = piece_type(captured);
+        if (cap_pt == PAWN) pawn_cnt[them]--;
+        else if (cap_pt == KNIGHT) { minor_cnt[them]--; npm -= 3; }
+        else if (cap_pt == BISHOP) { minor_cnt[them]--; bishop_cnt[them]--; npm -= 3; }
+        else if (cap_pt == ROOK) { major_cnt[them]--; npm -= 5; }
+        else if (cap_pt == QUEEN) { major_cnt[them]--; npm -= 9; }
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(captured), static_cast<uint8_t>(to)};
     }
 
@@ -448,6 +488,8 @@ void Board::make_move(Move m) {
         update_hash_piece(cap_p, cap_sq);
         pawn_key ^= Zobrist::piece_keys[cap_p][cap_sq]; // cap_p is always a pawn
         if (!use_nnue) remove_piece_value(cap_p, cap_sq);
+        total_pieces--;
+        pawn_cnt[them]--;
         mailbox[cap_sq] = EMPTY_PIECE;
         dp.sub[dp.num_sub++] = {static_cast<uint8_t>(cap_p), static_cast<uint8_t>(cap_sq)};
     }
@@ -457,6 +499,11 @@ void Board::make_move(Move m) {
     if (flags >= N_PROMO && flags <= Q_PROMO_CAP) {
         int promo_type = (flags & 3);
         place_piece = static_cast<Piece>((us == WHITE ? W_KNIGHT : B_KNIGHT) + promo_type);
+        pawn_cnt[us]--;
+        if (promo_type == 0) { minor_cnt[us]++; npm += 3; }
+        else if (promo_type == 1) { minor_cnt[us]++; bishop_cnt[us]++; npm += 3; }
+        else if (promo_type == 2) { major_cnt[us]++; npm += 5; }
+        else if (promo_type == 3) { major_cnt[us]++; npm += 9; }
     }
 
     // Place piece at destination (overwrites any regular-capture mailbox
@@ -614,6 +661,12 @@ void Board::unmake_move(Move m) {
     mg_val[WHITE] = state.mg_val[WHITE]; mg_val[BLACK] = state.mg_val[BLACK];
     eg_val[WHITE] = state.eg_val[WHITE]; eg_val[BLACK] = state.eg_val[BLACK];
     game_phase = state.game_phase;
+    npm = state.npm;
+    pawn_cnt[WHITE] = state.pawn_cnt[WHITE]; pawn_cnt[BLACK] = state.pawn_cnt[BLACK];
+    minor_cnt[WHITE] = state.minor_cnt[WHITE]; minor_cnt[BLACK] = state.minor_cnt[BLACK];
+    bishop_cnt[WHITE] = state.bishop_cnt[WHITE]; bishop_cnt[BLACK] = state.bishop_cnt[BLACK];
+    major_cnt[WHITE] = state.major_cnt[WHITE]; major_cnt[BLACK] = state.major_cnt[BLACK];
+    total_pieces = state.total_pieces;
 
     side_to_move = us;
     if (us == BLACK) full_moves--;
@@ -629,7 +682,13 @@ void Board::make_null_move() {
     state_history[state_ply] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
                                 {non_pawn_key[WHITE], non_pawn_key[BLACK]},
                                 {mg_val[WHITE], mg_val[BLACK]}, {eg_val[WHITE], eg_val[BLACK]},
-                                game_phase, EMPTY_PIECE};
+                                game_phase, npm,
+                                {pawn_cnt[WHITE], pawn_cnt[BLACK]},
+                                {minor_cnt[WHITE], minor_cnt[BLACK]},
+                                {bishop_cnt[WHITE], bishop_cnt[BLACK]},
+                                {major_cnt[WHITE], major_cnt[BLACK]},
+                                total_pieces, EMPTY_PIECE};
+    half_moves = 0;
     accum_history[state_ply + 1].gen[WHITE] = 0;
     accum_history[state_ply + 1].gen[BLACK] = 0;
     dirty_history[state_ply + 1].num_add = 0;

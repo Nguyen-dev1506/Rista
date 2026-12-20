@@ -1,5 +1,8 @@
 #include "uci.h"
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <vector>
 #include "board.h"
 #include "search.h"
 #ifdef TUNE_PARAMS
@@ -43,7 +46,115 @@ namespace UCI {
         return Move();
     }
 
-    void loop(const char* exe_path) {
+    static void run_bench(int depth, bool cold) {
+        static const char* BENCH_FENS[16] = {
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+            "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+            "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+            "r1bqk2r/pp1n1ppp/2pbpn2/3p4/2PP4/2N1PN2/PP2BPPP/R1BQK2R w KQkq - 4 7",
+            "2rr3k/pp3pp1/1nnqbN1p/3pN3/2pP4/2P3Q1/PPB2PPP/R4RK1 w - - 0 1",
+            "r2q1rk1/1pp2ppp/p1npbn2/2b1p3/4P3/1NNP1NP1/PPP1QPBP/R1B2RK1 w - - 0 10",
+            "3r2k1/p1rq1pp1/1p1bpn1p/3p4/2PP4/1P2PN2/P2N1PPP/2RQ1RK1 w - - 0 1",
+            "8/8/4kpp1/3p1b2/p6P/2B5/6P1/6K1 b - - 0 40",
+            "8/5pk1/7p/3p1R2/p1p3P1/2P4P/r7/5K2 w - - 0 38",
+            "4rrk1/1pp2ppp/p1p5/4P3/2P2P2/1P6/PB4PP/3RR1K1 w - - 0 22",
+            "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/1P2PN2/PBPNBPPP/R2Q1RK1 w - - 0 8",
+            "2b1k3/1p1p1p2/pP1P1P2/P1P5/8/8/6K1/8 w - - 0 1",
+            "6k1/5p1p/4p1p1/3p4/3P4/4P1P1/5P1P/3Q2K1 w - - 0 1"
+        };
+
+        std::vector<std::string> positions;
+        if (!cold) {
+            for (const char* fen : BENCH_FENS) positions.emplace_back(fen);
+        } else {
+            Board tmp;
+            for (const char* fen : BENCH_FENS) {
+                if (!tmp.set_fen(fen)) continue;
+                positions.emplace_back(fen);
+                for (int step = 0; step < 13; step++) {
+                    MoveList list;
+                    MoveGen::generate_pseudo_legal(tmp, list, false);
+                    Move picked;
+                    for (int i = 0; i < list.count; i++) {
+                        Move m = list.moves[i];
+                        tmp.make_move(m);
+                        bool legal = !tmp.is_in_check((tmp.side_to_move == WHITE) ? BLACK : WHITE);
+                        if (legal) {
+                            picked = m;
+                            // Keep the board at this legal child position for next step
+                            break;
+                        }
+                        tmp.unmake_move(m);
+                    }
+                    if (!picked.is_valid()) break;
+                    // Record child position by fen-free Board? Simpler: store via move sequence or just search directly!
+                    // Here we use a lightweight sentinel and search directly below, so let's store indices instead.
+                }
+            }
+        }
+
+        uint64_t total_nodes = 0;
+        auto t0 = std::chrono::steady_clock::now();
+
+        if (!cold) {
+            TT.clear();
+            Search::clear_history();
+            Board b;
+            for (size_t i = 0; i < positions.size(); i++) {
+                b.set_fen(positions[i]);
+                uint64_t n = Search::bench_search(b, depth);
+                total_nodes += n;
+                std::cout << "Position " << (i + 1) << "/" << positions.size()
+                          << ": " << n << " nodes" << std::endl;
+            }
+        } else {
+            int pos_count = 0;
+            Board b;
+            for (const char* fen : BENCH_FENS) {
+                if (!b.set_fen(fen)) continue;
+                for (int step = 0; step < 14; step++) {
+                    TT.clear();
+                    Search::clear_history();
+                    for (auto& side : b.finny_table.entries) {
+                        for (auto& entry : side) entry.gen = 0;
+                    }
+                    uint64_t n = Search::bench_search(b, depth);
+                    total_nodes += n;
+                    pos_count++;
+
+                    MoveList list;
+                    MoveGen::generate_pseudo_legal(b, list, false);
+                    bool advanced = false;
+                    int offset = (step * 7 + pos_count) % std::max(1, list.count);
+                    for (int k = 0; k < list.count; k++) {
+                        Move m = list.moves[(offset + k) % list.count];
+                        b.make_move(m);
+                        if (!b.is_in_check((b.side_to_move == WHITE) ? BLACK : WHITE)) {
+                            advanced = true;
+                            break;
+                        }
+                        b.unmake_move(m);
+                    }
+                    if (!advanced) break;
+                }
+            }
+            std::cout << "Cold bench (" << pos_count << " positions, depth " << depth << ")" << std::endl;
+        }
+
+        auto t1 = std::chrono::steady_clock::now();
+        long long elapsed_ms = std::max(1LL, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
+        uint64_t nps = (total_nodes * 1000ULL) / static_cast<uint64_t>(elapsed_ms);
+
+        std::cout << "===========================" << std::endl;
+        std::cout << "Total time (ms) : " << elapsed_ms << std::endl;
+        std::cout << "Nodes searched  : " << total_nodes << std::endl;
+        std::cout << "Nodes/second    : " << nps << std::endl;
+    }
+
+    void loop(const char* exe_path, int argc, char* argv[]) {
         Search::init_LMR();
         std::filesystem::path exe_dir = std::filesystem::absolute(exe_path).parent_path();
         std::filesystem::path syzygy_dir = exe_dir / "syzygy";
@@ -66,6 +177,28 @@ namespace UCI {
         if (!Book::is_loaded()) {
             std::cout << "info string Failed to load opening book, path: " << book_path.string() << "\n";
         }
+
+        if (argc > 1 && std::string(argv[1]) == "bench") {
+            int bench_depth = 12;
+            bool cold = false;
+            bool depth_set = false;
+            for (int i = 2; i < argc; i++) {
+                std::string arg = argv[i];
+                if (arg == "cold") {
+                    cold = true;
+                } else {
+                    try {
+                        bench_depth = std::clamp(std::stoi(arg), 1, 32);
+                        depth_set = true;
+                    } catch (const std::exception&) { }
+                }
+            }
+            if (cold && !depth_set) bench_depth = 7;
+            run_bench(bench_depth, cold);
+            Search::shutdown();
+            return;
+        }
+
         std::string line;
         Board board;
         int num_threads = 1;
@@ -80,7 +213,7 @@ namespace UCI {
             iss >> token;
             
             if (token == "uci") {
-                std::cout << "id name Rista 6.1" << std::endl;
+                std::cout << "id name Rista 7.0-S1" << std::endl;
                 std::cout << "id author Nguyen-dev1506" << std::endl;
                 std::cout << "option name Hash type spin default 16 min 1 max 1024\n";
                 std::cout << "option name Threads type spin default 1 min 1 max 128\n";
@@ -260,8 +393,8 @@ namespace UCI {
                 std::cout << std::endl;
             } else if (token == "go") {
                 int depth = 64;
-                int time = 0;
-                int wtime = 0, btime = 0, winc = 0, binc = 0, movestogo = 0;
+                int64_t time = 0;
+                int64_t wtime = 0, btime = 0, winc = 0, binc = 0, movestogo = 0;
                 bool has_movetime = false;
                 bool has_wtime = false, has_btime = false, has_nodes = false;
                 long long nodes_limit = 0;
@@ -273,6 +406,11 @@ namespace UCI {
                     iss.clear();
                     std::string junk; iss >> junk;   // bo token rac de khong lap
                 };
+                auto rd_i64 = [&](int64_t& out) {
+                    if (iss >> out) { saw_limit = true; return; }
+                    iss.clear();
+                    std::string junk; iss >> junk;
+                };
                 auto rd_ll = [&](long long& out) {
                     if (iss >> out) { saw_limit = true; return; }
                     iss.clear();
@@ -280,12 +418,12 @@ namespace UCI {
                 };
                 while (iss >> token) {
                     if (token == "depth") rd_i(depth);
-                    else if (token == "wtime") { rd_i(wtime); has_wtime = true; }
-                    else if (token == "btime") { rd_i(btime); has_btime = true; }
-                    else if (token == "winc") rd_i(winc);
-                    else if (token == "binc") rd_i(binc);
-                    else if (token == "movestogo") rd_i(movestogo);
-                    else if (token == "movetime") { rd_i(time); has_movetime = true; }
+                    else if (token == "wtime") { rd_i64(wtime); has_wtime = true; }
+                    else if (token == "btime") { rd_i64(btime); has_btime = true; }
+                    else if (token == "winc") rd_i64(winc);
+                    else if (token == "binc") rd_i64(binc);
+                    else if (token == "movestogo") rd_i64(movestogo);
+                    else if (token == "movetime") { rd_i64(time); has_movetime = true; }
                     else if (token == "infinite") { depth = 64; saw_infinite = true; saw_limit = true; }
                     else if (token == "ponder") { depth = 64; saw_infinite = true; saw_limit = true; }
                     else if (token == "nodes") { rd_ll(nodes_limit); has_nodes = true; }
@@ -295,37 +433,39 @@ namespace UCI {
                 if (mate_moves > 0) depth = std::min(depth, std::clamp(mate_moves * 2, 1, 64));
                 if (depth <= 0) depth = 8;
                 if (has_nodes && nodes_limit <= 0) nodes_limit = 1;
-                int soft_time = time;
+                int64_t soft_time = time;
                 if (has_movetime) {
-                    if (time <= 0) time = 1;
+                    time = std::max<int64_t>(1, time - move_overhead);
                     soft_time = time;
                 } else if (!saw_infinite) {
                     bool has_clock = (board.side_to_move == WHITE) ? has_wtime : has_btime;
-                    int my_time = (board.side_to_move == WHITE) ? wtime : btime;
-                    int my_inc  = (board.side_to_move == WHITE) ? winc  : binc;
+                    int64_t my_time = (board.side_to_move == WHITE) ? wtime : btime;
+                    int64_t my_inc  = (board.side_to_move == WHITE) ? winc  : binc;
                     if (has_clock) {
                         if (my_time <= 0) {
                             time = 1;
                             soft_time = 1;
                         } else {
-                            int moves_left = (movestogo > 0) ? movestogo : 28;
-                            int base_time = my_time / moves_left + (my_inc * 7 / 10);
-                            int reserve = std::min(my_time / 4, std::max(20, my_time / 10)) + move_overhead;
-                            int available = std::max(1, my_time - reserve);
-                            int soft_cap = (movestogo > 0 && movestogo <= 2) ? available : std::max(1, available / 2);
-                            soft_time = std::clamp(base_time, 1, soft_cap);
-                            time = std::clamp(base_time * 3, 1, available);
+                            int64_t moves_left = (movestogo > 0) ? movestogo : 28;
+                            int64_t base_time = my_time / moves_left + (my_inc * 7 / 10);
+                            int64_t reserve = std::min<int64_t>(my_time / 4, std::max<int64_t>(20, my_time / 10)) + move_overhead;
+                            int64_t available = std::max<int64_t>(1, my_time - reserve);
+                            int64_t soft_cap = (movestogo > 0 && movestogo <= 2) ? available : std::max<int64_t>(1, available / 2);
+                            soft_time = std::clamp<int64_t>(base_time, 1, soft_cap);
+                            time = std::clamp<int64_t>(base_time * 3, 1, available);
                         }
                     } else if (has_wtime || has_btime) {
                         depth = 8;
                     }
                 }
+                int hard_ms = static_cast<int>(std::clamp<int64_t>(time, 0, 2000000000LL));
+                int soft_ms = static_cast<int>(std::clamp<int64_t>(soft_time, 0, 2000000000LL));
                 if (search_thread.joinable()) {
                     Search::time_over = true;
                     search_thread.join();
                 }
                 Search::time_over = false;
-                search_thread = std::thread(Search::start_search, std::cref(board), depth, time, soft_time,
+                search_thread = std::thread(Search::start_search, std::cref(board), depth, hard_ms, soft_ms,
                                             num_threads, nodes_limit, saw_infinite);
             } else if (token == "stop") {
                 Search::time_over = true;
@@ -348,6 +488,23 @@ namespace UCI {
                 std::chrono::duration<double> elapsed = end - start;
                 std::cout << "Depth " << depth << ": " << nodes << " nodes, "
                           << elapsed.count() << " seconds\n";
+            } else if (token == "bench") {
+                if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
+                int bench_depth = 12;
+                bool cold = false;
+                bool depth_set = false;
+                while (iss >> token) {
+                    if (token == "cold") {
+                        cold = true;
+                    } else {
+                        try {
+                            bench_depth = std::clamp(std::stoi(token), 1, 32);
+                            depth_set = true;
+                        } catch (const std::exception&) { }
+                    }
+                }
+                if (cold && !depth_set) bench_depth = 7;
+                run_bench(bench_depth, cold);
             } else if (token == "d") {
                 if (search_thread.joinable()) { Search::time_over = true; search_thread.join(); }
                 board.print();

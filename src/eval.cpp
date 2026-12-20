@@ -257,33 +257,30 @@ namespace Eval {
     }
 
     int evaluate(const Board& board, PawnEntry* pawn_table) {
-        if (std::popcount(board.occ()) <= 4) {
-            int num_pieces = popcount(board.pieces[W_KNIGHT]) + popcount(board.pieces[W_BISHOP]) + 
-                             popcount(board.pieces[W_ROOK]) + popcount(board.pieces[W_QUEEN]) +
-                             popcount(board.pieces[B_KNIGHT]) + popcount(board.pieces[B_BISHOP]) + 
-                             popcount(board.pieces[B_ROOK]) + popcount(board.pieces[B_QUEEN]) +
-                             popcount(board.pieces[W_PAWN]) + popcount(board.pieces[B_PAWN]);
-            
+        if (board.total_pieces <= 4) {
+            int num_pieces = board.total_pieces - 2;
+
             if (num_pieces == 0) return 0; // KvK
-            if (num_pieces == 1 && (popcount(board.pieces[W_KNIGHT]) == 1 || popcount(board.pieces[B_KNIGHT]) == 1 || 
-                                    popcount(board.pieces[W_BISHOP]) == 1 || popcount(board.pieces[B_BISHOP]) == 1)) {
+            if (num_pieces == 1 && (board.minor_cnt[WHITE] == 1 || board.minor_cnt[BLACK] == 1)) {
                 return 0; // KvKN or KvKB
             }
-            if (num_pieces == 2 && popcount(board.pieces[W_PAWN]) == 0 && popcount(board.pieces[B_PAWN]) == 0) {
-                if (popcount(board.pieces[W_KNIGHT]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) return 0;
-                if (popcount(board.pieces[B_KNIGHT]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) return 0;
+            if (num_pieces == 2 && board.pawn_cnt[WHITE] == 0 && board.pawn_cnt[BLACK] == 0) {
+                int w_knights = board.minor_cnt[WHITE] - board.bishop_cnt[WHITE];
+                int b_knights = board.minor_cnt[BLACK] - board.bishop_cnt[BLACK];
+                if (w_knights == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) return 0;
+                if (b_knights == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) return 0;
                 // Same-colored KBvKB or KBBvK with no pawns is insufficient mating material
-                if (popcount(board.pieces[W_BISHOP]) == 1 && popcount(board.pieces[B_BISHOP]) == 1) {
+                if (board.bishop_cnt[WHITE] == 1 && board.bishop_cnt[BLACK] == 1) {
                     int wb = lsb(board.pieces[W_BISHOP]);
                     int bb = lsb(board.pieces[B_BISHOP]);
                     if (((wb / 8 + wb % 8) & 1) == ((bb / 8 + bb % 8) & 1)) return 0;
                 }
-                if (popcount(board.pieces[W_BISHOP]) == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) {
+                if (board.bishop_cnt[WHITE] == 2 && (board.colors[BLACK] & ~board.pieces[B_KING]) == 0) {
                     U64 bbs = board.pieces[W_BISHOP];
                     int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
                     if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
                 }
-                if (popcount(board.pieces[B_BISHOP]) == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) {
+                if (board.bishop_cnt[BLACK] == 2 && (board.colors[WHITE] & ~board.pieces[W_KING]) == 0) {
                     U64 bbs = board.pieces[B_BISHOP];
                     int b1 = pop_lsb(bbs), b2 = pop_lsb(bbs);
                     if (((b1 / 8 + b1 % 8) & 1) == ((b2 / 8 + b2 % 8) & 1)) return 0;
@@ -295,27 +292,20 @@ namespace Eval {
             board.ensure_accumulator();
             int nnue_eval = NNUE::evaluate(board, board.accum_history[board.state_ply]);
 
-            int w_pawns = popcount(board.pieces[W_PAWN]);
-            int b_pawns = popcount(board.pieces[B_PAWN]);
-            int w_knights = popcount(board.pieces[W_KNIGHT]);
-            int b_knights = popcount(board.pieces[B_KNIGHT]);
-            int w_bishops = popcount(board.pieces[W_BISHOP]);
-            int b_bishops = popcount(board.pieces[B_BISHOP]);
-            int w_rooks = popcount(board.pieces[W_ROOK]);
-            int b_rooks = popcount(board.pieces[B_ROOK]);
-            int w_queens = popcount(board.pieces[W_QUEEN]);
-            int b_queens = popcount(board.pieces[B_QUEEN]);
-
-            bool has_majors = (w_rooks | b_rooks | w_queens | b_queens) != 0;
+            int w_pawns = board.pawn_cnt[WHITE];
+            int b_pawns = board.pawn_cnt[BLACK];
+            int w_minors = board.minor_cnt[WHITE];
+            int b_minors = board.minor_cnt[BLACK];
+            int w_bishops = board.bishop_cnt[WHITE];
+            int b_bishops = board.bishop_cnt[BLACK];
+            bool has_majors = (board.major_cnt[WHITE] | board.major_cnt[BLACK]) != 0;
 
             // P2: Drawish minor-piece endgames without pawns or majors (e.g., K+minor vs K+minor)
             if (w_pawns == 0 && b_pawns == 0 && !has_majors) {
-                int w_minors = w_knights + w_bishops;
-                int b_minors = b_knights + b_bishops;
                 if (w_minors <= 1 && b_minors <= 1) {
                     nnue_eval /= 8;
                 }
-            } else if (w_bishops == 1 && b_bishops == 1 && w_knights == 0 && b_knights == 0 && !has_majors) {
+            } else if (w_bishops == 1 && b_bishops == 1 && w_minors == 1 && b_minors == 1 && !has_majors) {
                 // P2: Pure opposite-colored bishops endgame scaling
                 int w_sq = lsb(board.pieces[W_BISHOP]);
                 int b_sq = lsb(board.pieces[B_BISHOP]);
@@ -329,9 +319,7 @@ namespace Eval {
             }
 
             // P3: Gentle non-pawn material (npm) scaling (0.833x at npm=0 to 1.000x at npm=62)
-            int npm = std::min(62, 3 * (w_knights + b_knights + w_bishops + b_bishops)
-                                 + 5 * (w_rooks + b_rooks)
-                                 + 9 * (w_queens + b_queens));
+            int npm = std::min(62, board.npm);
             nnue_eval = nnue_eval * (310 + npm) / 372;
 
             // P3: Smooth 50-move rule scaling (1.000x for half_moves <= 10, tapering to 0.550x at 100)

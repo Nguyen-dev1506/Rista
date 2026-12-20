@@ -51,6 +51,12 @@ public:
     int mg_val[2];
     int eg_val[2];
     int game_phase;
+    int npm;
+    uint8_t pawn_cnt[2];
+    uint8_t minor_cnt[2];
+    uint8_t bishop_cnt[2];
+    uint8_t major_cnt[2];
+    uint8_t total_pieces;
 
     inline U64 occ() const { return colors[BOTH]; }
     inline U64 occ(Color c) const { return colors[c]; }
@@ -71,6 +77,12 @@ public:
         int mg_val[2];
         int eg_val[2];
         int game_phase;
+        int npm;
+        uint8_t pawn_cnt[2];
+        uint8_t minor_cnt[2];
+        uint8_t bishop_cnt[2];
+        uint8_t major_cnt[2];
+        uint8_t total_pieces;
         Piece captured;
     };
     

@@ -6,7 +6,6 @@
 #include <atomic>
 
 namespace Search {
-    extern std::atomic<uint64_t> nodes;
     extern std::atomic<bool> time_over;
     extern std::atomic<bool> abort_allowed;
     extern std::atomic<bool> own_book;
@@ -27,6 +26,7 @@ namespace Search {
     void clear_history();
     void start_search(const Board& board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads = 1, long long node_limit = 0, bool infinite = false);
     void shutdown();
+    uint64_t bench_search(const Board& board, int depth_limit);
     uint64_t perft(Board& board, int depth);
 }
 

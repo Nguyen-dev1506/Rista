@@ -51,10 +51,11 @@ void TranspositionTable::clear() {
     current_age = 0;
 }
 
-bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int ply) {
+bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int& tt_depth, int ply) {
     tt_eval = TT_NO_EVAL;
     tt_pv = false;
     tt_found = false;
+    tt_depth = 0;
     if (num_clusters == 0) return false;
 
     const TTCluster& cluster = clusters[cluster_index(key)];
@@ -69,6 +70,7 @@ bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& sco
             unpack_data(d, e_score, e_eval, e_move, e_depth, e_flag_age);
 
             tt_found = true;
+            tt_depth = e_depth;
             best_move = e_move;
             tt_eval = e_eval;
             tt_pv = ((e_flag_age >> 2) & 1) != 0;
@@ -89,28 +91,6 @@ bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& sco
                 }
             }
             return false;
-        }
-    }
-    return false;
-}
-
-bool TranspositionTable::probe_for_singular(U64 key, int& tt_depth, int& tt_score, TTFlag& tt_flag, int ply) {
-    if (num_clusters == 0) return false;
-    const TTCluster& cluster = clusters[cluster_index(key)];
-    for (int i = 0; i < 4; i++) {
-        U64 d = cluster.entries[i].data.load(std::memory_order_acquire);
-        U64 kx = cluster.entries[i].key_xor_data.load(std::memory_order_acquire);
-        if ((kx ^ d) == key) {
-            int16_t e_score, e_eval;
-            uint16_t e_move;
-            int8_t e_depth;
-            uint8_t e_flag_age;
-            unpack_data(d, e_score, e_eval, e_move, e_depth, e_flag_age);
-
-            tt_depth = e_depth;
-            tt_flag = static_cast<TTFlag>(e_flag_age & 3);
-            tt_score = score_from_tt(e_score, ply);
-            return true;
         }
     }
     return false;
@@ -224,4 +204,21 @@ uint16_t TranspositionTable::probe_move(U64 key) {
         }
     }
     return 0;
+}
+
+int TranspositionTable::hashfull() const {
+    if (num_clusters == 0) return 0;
+    size_t sample_clusters = std::min<size_t>(1000, num_clusters);
+    int used = 0;
+    for (size_t i = 0; i < sample_clusters; i++) {
+        const TTCluster& cluster = clusters[i];
+        for (int j = 0; j < 4; j++) {
+            U64 d = cluster.entries[j].data.load(std::memory_order_relaxed);
+            U64 kx = cluster.entries[j].key_xor_data.load(std::memory_order_relaxed);
+            if ((kx ^ d) != 0 && ((d >> 59) == current_age)) {
+                used++;
+            }
+        }
+    }
+    return (used * 1000) / static_cast<int>(sample_clusters * 4);
 }

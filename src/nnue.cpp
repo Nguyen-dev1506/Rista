@@ -345,7 +345,7 @@ namespace NNUE {
     int evaluate(const Board& board, const Accumulator& accum) {
         if (!g_loaded) return 0;
 
-        int piece_count = std::popcount(board.occ());
+        int piece_count = board.total_pieces;
         int bucket = std::clamp((piece_count - 2) / 4, 0, NUM_BUCKETS - 1);
         const int16_t* bucket_l1w = &l1w[static_cast<std::size_t>(bucket) * (2 * HIDDEN_SIZE)];
 

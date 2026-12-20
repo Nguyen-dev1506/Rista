@@ -11,7 +11,7 @@ int main(int argc, char* argv[]) {
     Magic::init();
     Zobrist::init();
 
-    UCI::loop(argc > 0 && argv[0] ? argv[0] : "rista");
+    UCI::loop(argc > 0 && argv[0] ? argv[0] : "rista", argc, argv);
 
     return 0;
 }

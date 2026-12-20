@@ -23,10 +23,10 @@ extern "C" {
 }
 
 namespace Search {
-    alignas(64) std::atomic<uint64_t> nodes(0);
     alignas(64) std::atomic<bool> time_over(false);
     alignas(64) std::atomic<bool> abort_allowed(false);
     std::atomic<bool> own_book(true);
+    static bool silent_info = false;
     // A/B test switches (default true = current behavior unchanged).
     std::atomic<bool> non_pv_check_ext(true);
     std::atomic<bool> improving_bonus_on(true);
@@ -244,80 +244,6 @@ namespace Search {
             }
         }
         return false;
-    }
-
-    int see(const Board& board, Move move) {
-        Square from = move.from();
-        Square to = move.to();
-        Piece p = board.piece_on(from);
-        Piece target = board.piece_on(to);
-        
-        int gain[32];
-        int d = 0;
-        
-        U64 occ = board.occ();
-        occ &= ~(1ULL << from);
-
-        Piece attacker = p;
-        gain[d] = target != EMPTY_PIECE ? Eval::PieceValueMG[piece_type(target)] : 0;
-        if (move.flags() >= N_PROMO) {
-            Piece promo_piece = static_cast<Piece>((board.side_to_move == WHITE ? W_KNIGHT : B_KNIGHT) + (move.flags() & 3));
-            gain[d] += Eval::PieceValueMG[piece_type(promo_piece)] - Eval::PieceValueMG[PAWN];
-            attacker = promo_piece;
-        } else if (move.flags() == EP_CAPTURE) {
-            gain[d] = Eval::PieceValueMG[PAWN];
-            Square cap_sq = (board.side_to_move == WHITE) ? static_cast<Square>(to - 8) : static_cast<Square>(to + 8);
-            occ &= ~(1ULL << cap_sq);
-        }
-        
-        Color stm = (board.side_to_move == WHITE) ? BLACK : WHITE;
-        
-        while (true) {
-            d++;
-            Square atk_sq = NO_SQ;
-            Piece atk_piece = EMPTY_PIECE;
-            
-            U64 side_occ = board.colors[stm] & occ;
-            if (side_occ) {
-                U64 p_att = Bitboards::PawnAttacks[stm == WHITE ? BLACK : WHITE][to] & board.pieces[stm == WHITE ? W_PAWN : B_PAWN] & occ;
-                if (p_att) { atk_sq = static_cast<Square>(std::countr_zero(p_att)); atk_piece = stm == WHITE ? W_PAWN : B_PAWN; }
-                else {
-                    U64 n_att = Bitboards::KnightAttacks[to] & board.pieces[stm == WHITE ? W_KNIGHT : B_KNIGHT] & occ;
-                    if (n_att) { atk_sq = static_cast<Square>(std::countr_zero(n_att)); atk_piece = stm == WHITE ? W_KNIGHT : B_KNIGHT; }
-                    else {
-                        U64 b_rays = Magic::get_bishop_attacks(to, occ);
-                        U64 b_att = b_rays & board.pieces[stm == WHITE ? W_BISHOP : B_BISHOP] & occ;
-                        if (b_att) { atk_sq = static_cast<Square>(std::countr_zero(b_att)); atk_piece = stm == WHITE ? W_BISHOP : B_BISHOP; }
-                        else {
-                            U64 r_rays = Magic::get_rook_attacks(to, occ);
-                            U64 r_att = r_rays & board.pieces[stm == WHITE ? W_ROOK : B_ROOK] & occ;
-                            if (r_att) { atk_sq = static_cast<Square>(std::countr_zero(r_att)); atk_piece = stm == WHITE ? W_ROOK : B_ROOK; }
-                            else {
-                                U64 q_att = (b_rays | r_rays) & board.pieces[stm == WHITE ? W_QUEEN : B_QUEEN] & occ;
-                                if (q_att) { atk_sq = static_cast<Square>(std::countr_zero(q_att)); atk_piece = stm == WHITE ? W_QUEEN : B_QUEEN; }
-                                else {
-                                    U64 k_att = Bitboards::KingAttacks[to] & board.pieces[stm == WHITE ? W_KING : B_KING] & occ;
-                                    if (k_att) { atk_sq = static_cast<Square>(std::countr_zero(k_att)); atk_piece = stm == WHITE ? W_KING : B_KING; }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            
-            if (atk_sq == NO_SQ) break;
-            
-            gain[d] = Eval::PieceValueMG[piece_type(attacker)] - gain[d - 1];
-            
-            occ &= ~(1ULL << atk_sq);
-            attacker = atk_piece;
-            stm = (stm == WHITE) ? BLACK : WHITE;
-        }
-        
-        while (--d) {
-            gain[d - 1] = -std::max(-gain[d - 1], gain[d]);
-        }
-        return gain[0];
     }
 
     bool see_ge(const Board& board, Move move, int threshold) {
@@ -711,7 +637,8 @@ namespace Search {
         bool tt_was_pv = false;
         TTFlag tt_flag = TT_EXACT;
         bool tt_found = false;
-        if (TT.probe(board.hash_key, 0, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, ply) && !is_pv) {
+        int tt_depth = 0;
+        if (TT.probe(board.hash_key, 0, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply) && !is_pv) {
             return tt_score;
         }
         bool tt_pv = is_pv || tt_was_pv;
@@ -764,7 +691,7 @@ namespace Search {
                     gain_val += Eval::PieceValueMG[promo_pt] - Eval::PieceValueMG[PAWN];
                 }
                 
-                int delta_margin = NNUE::is_enabled() ? (gain_val * 3 / 2 + 250) : (gain_val + 200);
+                int delta_margin = gain_val + (NNUE::is_enabled() ? 180 : 200);
                 if (stand_pat + delta_margin <= alpha) {
                     continue;
                 }
@@ -814,7 +741,7 @@ namespace Search {
         return best_score;
     }
 
-    int negamax(ThreadData& td, Board& board, int depth, int ply, int alpha, int beta, bool do_null, int root_depth, bool cut_node, uint16_t excluded_move = 0) {
+    int negamax(ThreadData& td, Board& board, int depth, int ply, int alpha, int beta, bool do_null, int root_depth, bool cut_node, uint16_t excluded_move = 0, int double_exts = 0) {
         td.pv_len[ply] = 0;
 
         if (depth <= 0) {
@@ -865,13 +792,14 @@ namespace Search {
         bool tt_was_pv = false;
         TTFlag tt_flag = TT_EXACT;
         bool tt_found = false;
-        bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, ply);
+        int tt_depth = 0;
+        bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply);
         if (tt_hit && !is_pv) {
             return tt_score;
         }
         bool tt_pv = is_pv || tt_was_pv;
 
-        int piece_count = std::popcount(board.occ());
+        int piece_count = board.total_pieces;
         if (excluded_move == 0 && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0 && board.half_moves == 0 && !is_pv && (!tb_needs_lock || depth >= 2)) {
             uint64_t _white = board.colors[WHITE];
             uint64_t _black = board.colors[BLACK];
@@ -937,17 +865,20 @@ namespace Search {
                        board.pieces[board.side_to_move == WHITE ? W_QUEEN : B_QUEEN];
         int non_pawn_count = std::popcount(non_pawn);
 
-        if (excluded_move == 0 && !is_pv && !in_check && depth <= 6 && !is_mate_score(beta)) {
-            int margin = 85 * depth;
-            if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 25 * depth;
-            if (tt_pv) margin += 20 * depth;
+        const bool nnue_on = NNUE::is_enabled();
+
+        if (excluded_move == 0 && !is_pv && !in_check && depth <= 7 && !is_mate_score(beta)) {
+            int margin = 75 * depth;
+            if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 20 * depth;
+            if (tt_pv) margin += 15 * depth;
             if (eval - margin >= beta) {
                 return eval;
             }
         }
 
         // Razoring
-        if (excluded_move == 0 && !in_check && !is_pv && depth <= 3 && !is_mate_score(alpha) && eval + 300 * depth <= alpha) {
+        int razor_margin = (nnue_on ? 200 : 280) * depth;
+        if (excluded_move == 0 && !in_check && !is_pv && depth <= 3 && !is_mate_score(alpha) && eval + razor_margin <= alpha) {
             int r = quiescence(td, board, alpha, beta, ply);
             if (r <= alpha) return r;
         }
@@ -962,15 +893,15 @@ namespace Search {
             td.move_stack[ply + 1] = Move(0);
             td.piece_stack[ply + 1] = EMPTY_PIECE;
             
-            int R = 3 + depth / 4 + std::min(3, std::max(0, (eval - beta) / 200));
-            int null_score = -negamax(td, board, depth - 1 - R, ply + 1, -beta, -beta + 1, false, root_depth, !cut_node);
+            int R = 3 + depth / 4 + std::min(3, std::max(0, (eval - beta) / (nnue_on ? 170 : 200)));
+            int null_score = -negamax(td, board, depth - 1 - R, ply + 1, -beta, -beta + 1, false, root_depth, !cut_node, 0, double_exts);
             
             board.unmake_null_move();
             
             if (should_abort(td)) return 0;
             if (null_score >= beta) {
                 if (depth >= 12 || non_pawn_count == 1) {
-                    int v_score = negamax(td, board, depth - 1 - R, ply, beta - 1, beta, false, root_depth, false);
+                    int v_score = negamax(td, board, depth - 1 - R, ply, beta - 1, beta, false, root_depth, false, 0, double_exts);
                     if (should_abort(td)) return 0;
                     if (v_score >= beta) return beta;
                 } else {
@@ -981,14 +912,14 @@ namespace Search {
 
         // ProbCut
         if (excluded_move == 0 && !is_pv && !in_check && depth >= 5 && !is_mate_score(beta)) {
-            int r_beta = std::min(beta + 200, TB_WIN_SCORE - 300);
+            int r_beta = std::min(beta + (nnue_on ? 180 : 200), TB_WIN_SCORE - 300);
             int r_depth = depth - 4;
-            if (r_depth >= 1) {
+            bool tt_blocks_pc = tt_found && tt_depth >= depth - 3 && tt_score < r_beta && (tt_flag == TT_ALPHA || tt_flag == TT_EXACT);
+            if (r_depth >= 1 && !tt_blocks_pc) {
                 MoveList pc_list;
                 MoveGen::generate_pseudo_legal(board, pc_list, true);
                 sort_qs_moves(td, board, pc_list, tt_move);
                 int see_thresh = std::max(1, r_beta - eval);
-                if (NNUE::is_enabled()) see_thresh = std::max(1, see_thresh * 2 / 3);
                 for (int i = 0; i < pc_list.count; i++) {
                     Move pm = pc_list.moves[i];
                     if (pm.flags() >= N_PROMO && pm.flags() < N_PROMO_CAP && pm.flags() != Q_PROMO) continue;
@@ -1003,7 +934,7 @@ namespace Search {
                     td.piece_stack[ply + 1] = mp;
                     int pc_score = -quiescence(td, board, -r_beta, -r_beta + 1, ply + 1);
                     if (pc_score >= r_beta) {
-                        pc_score = -negamax(td, board, r_depth, ply + 1, -r_beta, -r_beta + 1, true, root_depth, !cut_node);
+                        pc_score = -negamax(td, board, r_depth, ply + 1, -r_beta, -r_beta + 1, true, root_depth, !cut_node, 0, double_exts);
                     }
                     board.unmake_move(pm);
                     if (should_abort(td)) return 0;
@@ -1016,35 +947,31 @@ namespace Search {
         }
 
         int singular_extension = 0;
-        if (singular_ext_on.load(std::memory_order_relaxed) && ply > 0 && depth >= 6 && tt_move != 0 && excluded_move == 0 && !is_mate_score(tt_score)) {
-            int s_depth, s_score;
-            TTFlag s_flag;
-            if (TT.probe_for_singular(board.hash_key, s_depth, s_score, s_flag, ply)) {
-                if (s_depth >= depth - 3 && (s_flag == TT_BETA || s_flag == TT_EXACT) && !is_mate_score(s_score)) {
-                    int r_depth = depth / 2;
-                    int margin = 2 * depth;
-                    int s_beta = s_score - margin;
-                    
-                    uint16_t saved_k0 = td.killer_moves[ply][0];
-                    uint16_t saved_k1 = td.killer_moves[ply][1];
-                    int s_res = negamax(td, board, r_depth, ply, s_beta - 1, s_beta, false, root_depth, cut_node, tt_move);
-                    td.killer_moves[ply][0] = saved_k0;
-                    td.killer_moves[ply][1] = saved_k1;
-                    td.pv_len[ply] = 0;
+        if (singular_ext_on.load(std::memory_order_relaxed) && ply > 0 && depth >= 6
+            && tt_move != 0 && excluded_move == 0 && tt_found && !is_mate_score(tt_score)
+            && tt_depth >= depth - 3 && (tt_flag == TT_BETA || tt_flag == TT_EXACT)) {
+            int r_depth = depth / 2;
+            int margin = 2 * depth;
+            int s_beta = tt_score - margin;
+            
+            uint16_t saved_k0 = td.killer_moves[ply][0];
+            uint16_t saved_k1 = td.killer_moves[ply][1];
+            int s_res = negamax(td, board, r_depth, ply, s_beta - 1, s_beta, false, root_depth, cut_node, tt_move, double_exts);
+            td.killer_moves[ply][0] = saved_k0;
+            td.killer_moves[ply][1] = saved_k1;
+            td.pv_len[ply] = 0;
 
-                    if (should_abort(td)) return 0;
-                    
-                    if (s_res < s_beta) {
-                        singular_extension = 1; // It is singular!
-                        if (!is_pv && s_res < s_beta - std::min(100, 2 * depth) && ply < root_depth + 4) {
-                            singular_extension = 2; // Double extension
-                        }
-                    } else if (!is_pv && s_res >= beta && !is_mate_score(s_res)) {
-                        return s_res;
-                    } else if (!is_pv && s_score >= beta) {
-                        singular_extension = -1; // Negative extension
-                    }
+            if (should_abort(td)) return 0;
+            
+            if (s_res < s_beta) {
+                singular_extension = 1; // It is singular!
+                if (!is_pv && double_exts < 6 && s_res < s_beta - std::min(80, 2 * depth)) {
+                    singular_extension = 2; // Double extension
                 }
+            } else if (!is_pv && s_res >= beta && !is_mate_score(s_res)) {
+                return s_res;
+            } else if (!is_pv && tt_score >= beta) {
+                singular_extension = -1; // Negative extension
             }
         }
 
@@ -1085,10 +1012,11 @@ namespace Search {
                         if (improving && improving_bonus_on.load(std::memory_order_relaxed)) lmp_threshold += 2 + depth;
                         if (tt_pv) lmp_threshold += 2 + depth;
                         if (quiet_moves > lmp_threshold) continue;
-
-                        int futility_margin = 90 * depth;
-                        if (improving && improving_bonus_on.load(std::memory_order_relaxed)) futility_margin += 60;
-                        if (tt_pv) futility_margin += 40 * depth;
+                    }
+                    if (depth <= 6) {
+                        int futility_margin = 80 * depth;
+                        if (improving && improving_bonus_on.load(std::memory_order_relaxed)) futility_margin += 50;
+                        if (tt_pv) futility_margin += 30 * depth;
                         if (eval + futility_margin <= alpha) continue;
                     }
                     if (depth <= 4) {
@@ -1141,7 +1069,7 @@ namespace Search {
                     extension = 1;
                 }
             }
-            if (extension > 0 && ply >= root_depth + 4) {
+            if (extension > 0 && (ply >= root_depth * 2 || ply >= 120)) {
                 extension = 0;
             }
 
@@ -1152,10 +1080,11 @@ namespace Search {
             }
 
             uint64_t nodes_before = (ply == 0 && td.thread_id == 0) ? td.local_nodes : 0;
+            int next_double_exts = double_exts + (extension >= 2 ? 1 : 0);
             int score;
             
             if (legal_moves == 1) {
-                score = -negamax(td, board, depth - 1 + extension, ply + 1, -beta, -alpha, true, root_depth, is_pv ? false : !cut_node);
+                score = -negamax(td, board, depth - 1 + extension, ply + 1, -beta, -alpha, true, root_depth, is_pv ? false : !cut_node, 0, next_double_exts);
             } else {
                 int R = 0;
                 if (depth >= 3 && !in_check && !gives_check && !is_mate_score(alpha)) {
@@ -1184,14 +1113,14 @@ namespace Search {
                     }
                 }
                 
-                score = -negamax(td, board, depth - 1 + extension - R, ply + 1, -alpha - 1, -alpha, true, root_depth, true);
+                score = -negamax(td, board, depth - 1 + extension - R, ply + 1, -alpha - 1, -alpha, true, root_depth, true, 0, next_double_exts);
                 
                 if (score > alpha) {
                     if (R > 0) {
-                        score = -negamax(td, board, depth - 1 + extension, ply + 1, -alpha - 1, -alpha, true, root_depth, !cut_node);
+                        score = -negamax(td, board, depth - 1 + extension, ply + 1, -alpha - 1, -alpha, true, root_depth, !cut_node, 0, next_double_exts);
                     }
                     if (score > alpha && is_pv) {
-                        score = -negamax(td, board, depth - 1 + extension, ply + 1, -beta, -alpha, true, root_depth, false);
+                        score = -negamax(td, board, depth - 1 + extension, ply + 1, -beta, -alpha, true, root_depth, false, 0, next_double_exts);
                     }
                 }
             }
@@ -1434,16 +1363,20 @@ namespace Search {
                 auto elapsed_ms = std::max(1LL, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count());
                 uint64_t total_nodes = get_total_nodes();
                 uint64_t nps = (total_nodes * 1000) / elapsed_ms;
-                
-                std::cout << "info depth " << d << " seldepth " << td.sel_depth << " ";
-                if (best_score >= MATE - 100) {
-                    std::cout << "score mate " << (MATE - best_score + 1) / 2;
-                } else if (best_score <= -MATE + 100) {
-                    std::cout << "score mate " << (-MATE - best_score) / 2;
-                } else {
-                    std::cout << "score cp " << best_score;
+
+                if (!silent_info) {
+                    std::cout << "info depth " << d << " seldepth " << td.sel_depth << " ";
+                    if (best_score >= MATE - 100) {
+                        std::cout << "score mate " << (MATE - best_score + 1) / 2;
+                    } else if (best_score <= -MATE + 100) {
+                        std::cout << "score mate " << (-MATE - best_score) / 2;
+                    } else {
+                        std::cout << "score cp " << best_score;
+                    }
+                    std::cout << " nodes " << total_nodes << " nps " << nps
+                              << " hashfull " << TT.hashfull()
+                              << " time " << elapsed_ms << " pv ";
                 }
-                std::cout << " nodes " << total_nodes << " nps " << nps << " time " << elapsed_ms << " pv ";
                 
                 if (current_best != 0) {
                     bool widened_this_iter = false;
@@ -1495,10 +1428,12 @@ namespace Search {
                     prev_best_move = current_best;
                 }
 
-                for (int i = 0; i < td.pv_len[0]; i++) {
-                    std::cout << move_to_uci(td.pv[0][i]) << " ";
+                if (!silent_info) {
+                    for (int i = 0; i < td.pv_len[0]; i++) {
+                        std::cout << move_to_uci(td.pv[0][i]) << " ";
+                    }
+                    std::cout << std::endl;
                 }
-                std::cout << std::endl;
             }
         }
         td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
@@ -1507,7 +1442,7 @@ namespace Search {
     void start_search(const Board& board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads, long long node_limit, bool infinite) {
         init_LMR();
         TT.new_search();
-        nodes = 0;
+        silent_info = false;
         abort_allowed.store(false, std::memory_order_relaxed);
         
         if (!infinite && own_book.load()) {
@@ -1527,7 +1462,7 @@ namespace Search {
         max_nodes = node_limit;
         effective_soft_ms.store(soft_time_ms, std::memory_order_relaxed);
 
-        int piece_count = std::popcount(board.occ());
+        int piece_count = board.total_pieces;
         if (!infinite && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0) {
             uint64_t _white = board.colors[WHITE];
             uint64_t _black = board.colors[BLACK];
@@ -1807,6 +1742,31 @@ namespace Search {
 
         Move m(best_move);
         std::cout << "bestmove " << move_to_uci(m) << std::endl;
+    }
+
+    uint64_t bench_search(const Board& board, int depth_limit) {
+        init_LMR();
+        TT.new_search();
+        silent_info = true;
+        abort_allowed.store(false, std::memory_order_relaxed);
+        time_over.store(false, std::memory_order_relaxed);
+        start_time = std::chrono::steady_clock::now();
+        tb_needs_lock = false;
+        max_time_ms = 0;
+        max_nodes = 0;
+        effective_soft_ms.store(0, std::memory_order_relaxed);
+
+        ThreadData& td0 = get_thread_data(0);
+        active_num_threads = 1;
+        active_tds[0] = &td0;
+        td0.reported_nodes.store(0, std::memory_order_relaxed);
+
+        if (NNUE::is_enabled()) {
+            board.ensure_accumulator();
+        }
+        run_worker(0, board, depth_limit, 0);
+        silent_info = false;
+        return td0.local_nodes;
     }
 
     uint64_t perft(Board& board, int depth) {
