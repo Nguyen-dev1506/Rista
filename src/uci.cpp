@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <vector>
 #include "board.h"
 #include "search.h"
 #ifdef TUNE_PARAMS
@@ -66,36 +65,6 @@ namespace UCI {
             "6k1/5p1p/4p1p1/3p4/3P4/4P1P1/5P1P/3Q2K1 w - - 0 1"
         };
 
-        std::vector<std::string> positions;
-        if (!cold) {
-            for (const char* fen : BENCH_FENS) positions.emplace_back(fen);
-        } else {
-            Board tmp;
-            for (const char* fen : BENCH_FENS) {
-                if (!tmp.set_fen(fen)) continue;
-                positions.emplace_back(fen);
-                for (int step = 0; step < 13; step++) {
-                    MoveList list;
-                    MoveGen::generate_pseudo_legal(tmp, list, false);
-                    Move picked;
-                    for (int i = 0; i < list.count; i++) {
-                        Move m = list.moves[i];
-                        tmp.make_move(m);
-                        bool legal = !tmp.is_in_check((tmp.side_to_move == WHITE) ? BLACK : WHITE);
-                        if (legal) {
-                            picked = m;
-                            // Keep the board at this legal child position for next step
-                            break;
-                        }
-                        tmp.unmake_move(m);
-                    }
-                    if (!picked.is_valid()) break;
-                    // Record child position by fen-free Board? Simpler: store via move sequence or just search directly!
-                    // Here we use a lightweight sentinel and search directly below, so let's store indices instead.
-                }
-            }
-        }
-
         uint64_t total_nodes = 0;
         auto t0 = std::chrono::steady_clock::now();
 
@@ -103,12 +72,11 @@ namespace UCI {
             TT.clear();
             Search::clear_history();
             Board b;
-            for (size_t i = 0; i < positions.size(); i++) {
-                b.set_fen(positions[i]);
+            for (size_t i = 0; i < 16; i++) {
+                b.set_fen(BENCH_FENS[i]);
                 uint64_t n = Search::bench_search(b, depth);
                 total_nodes += n;
-                std::cout << "Position " << (i + 1) << "/" << positions.size()
-                          << ": " << n << " nodes" << std::endl;
+                std::cout << "Position " << (i + 1) << "/16: " << n << " nodes" << std::endl;
             }
         } else {
             int pos_count = 0;

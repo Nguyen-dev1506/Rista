@@ -859,11 +859,7 @@ namespace Search {
             td.eval_stack[ply] = -INF;
         }
 
-        U64 non_pawn = board.pieces[board.side_to_move == WHITE ? W_KNIGHT : B_KNIGHT] |
-                       board.pieces[board.side_to_move == WHITE ? W_BISHOP : B_BISHOP] |
-                       board.pieces[board.side_to_move == WHITE ? W_ROOK : B_ROOK] |
-                       board.pieces[board.side_to_move == WHITE ? W_QUEEN : B_QUEEN];
-        int non_pawn_count = std::popcount(non_pawn);
+        int non_pawn_count = board.minor_cnt[board.side_to_move] + board.major_cnt[board.side_to_move];
 
         const bool nnue_on = NNUE::is_enabled();
 
