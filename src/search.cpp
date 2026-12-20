@@ -691,7 +691,7 @@ namespace Search {
                     gain_val += Eval::PieceValueMG[promo_pt] - Eval::PieceValueMG[PAWN];
                 }
                 
-                int delta_margin = gain_val + (NNUE::is_enabled() ? 180 : 200);
+                int delta_margin = NNUE::is_enabled() ? (gain_val * 3 / 2 + 250) : (gain_val + 200);
                 if (stand_pat + delta_margin <= alpha) {
                     continue;
                 }
@@ -861,19 +861,17 @@ namespace Search {
 
         int non_pawn_count = board.minor_cnt[board.side_to_move] + board.major_cnt[board.side_to_move];
 
-        const bool nnue_on = NNUE::is_enabled();
-
-        if (excluded_move == 0 && !is_pv && !in_check && depth <= 7 && !is_mate_score(beta)) {
-            int margin = 75 * depth;
-            if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 20 * depth;
-            if (tt_pv) margin += 15 * depth;
+        if (excluded_move == 0 && !is_pv && !in_check && depth <= 6 && !is_mate_score(beta)) {
+            int margin = 85 * depth;
+            if (!improving && improving_bonus_on.load(std::memory_order_relaxed)) margin += 25 * depth;
+            if (tt_pv) margin += 20 * depth;
             if (eval - margin >= beta) {
                 return eval;
             }
         }
 
         // Razoring
-        int razor_margin = (nnue_on ? 200 : 280) * depth;
+        int razor_margin = 300 * depth;
         if (excluded_move == 0 && !in_check && !is_pv && depth <= 3 && !is_mate_score(alpha) && eval + razor_margin <= alpha) {
             int r = quiescence(td, board, alpha, beta, ply);
             if (r <= alpha) return r;
@@ -889,7 +887,7 @@ namespace Search {
             td.move_stack[ply + 1] = Move(0);
             td.piece_stack[ply + 1] = EMPTY_PIECE;
             
-            int R = 3 + depth / 4 + std::min(3, std::max(0, (eval - beta) / (nnue_on ? 170 : 200)));
+            int R = 3 + depth / 4 + std::min(3, std::max(0, (eval - beta) / 200));
             int null_score = -negamax(td, board, depth - 1 - R, ply + 1, -beta, -beta + 1, false, root_depth, !cut_node, 0, double_exts);
             
             board.unmake_null_move();
@@ -908,14 +906,14 @@ namespace Search {
 
         // ProbCut
         if (excluded_move == 0 && !is_pv && !in_check && depth >= 5 && !is_mate_score(beta)) {
-            int r_beta = std::min(beta + (nnue_on ? 180 : 200), TB_WIN_SCORE - 300);
+            int r_beta = std::min(beta + 200, TB_WIN_SCORE - 300);
             int r_depth = depth - 4;
-            bool tt_blocks_pc = tt_found && tt_depth >= depth - 3 && tt_score < r_beta && (tt_flag == TT_ALPHA || tt_flag == TT_EXACT);
-            if (r_depth >= 1 && !tt_blocks_pc) {
+            if (r_depth >= 1) {
                 MoveList pc_list;
                 MoveGen::generate_pseudo_legal(board, pc_list, true);
                 sort_qs_moves(td, board, pc_list, tt_move);
                 int see_thresh = std::max(1, r_beta - eval);
+                if (NNUE::is_enabled()) see_thresh = std::max(1, see_thresh * 2 / 3);
                 for (int i = 0; i < pc_list.count; i++) {
                     Move pm = pc_list.moves[i];
                     if (pm.flags() >= N_PROMO && pm.flags() < N_PROMO_CAP && pm.flags() != Q_PROMO) continue;
@@ -1008,11 +1006,10 @@ namespace Search {
                         if (improving && improving_bonus_on.load(std::memory_order_relaxed)) lmp_threshold += 2 + depth;
                         if (tt_pv) lmp_threshold += 2 + depth;
                         if (quiet_moves > lmp_threshold) continue;
-                    }
-                    if (depth <= 6) {
-                        int futility_margin = 80 * depth;
-                        if (improving && improving_bonus_on.load(std::memory_order_relaxed)) futility_margin += 50;
-                        if (tt_pv) futility_margin += 30 * depth;
+
+                        int futility_margin = 90 * depth;
+                        if (improving && improving_bonus_on.load(std::memory_order_relaxed)) futility_margin += 60;
+                        if (tt_pv) futility_margin += 40 * depth;
                         if (eval + futility_margin <= alpha) continue;
                     }
                     if (depth <= 4) {
