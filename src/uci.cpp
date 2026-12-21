@@ -35,10 +35,7 @@ namespace UCI {
         for (int i = 0; i < list.count; i++) {
             Move m = list.moves[i];
             if (move_str == move_to_uci(m)) {
-                board.make_move(m);
-                bool legal = !board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE);
-                board.unmake_move(m);
-                if (legal) return m;
+                if (board.is_legal(m)) return m;
                 return Move();
             }
         }

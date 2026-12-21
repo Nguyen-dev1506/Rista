@@ -710,6 +710,8 @@ namespace Search {
 
         int legal_moves = 0;
         uint16_t best_move = 0;
+        U64 qs_checkers = in_check ? board.checkers_for(board.side_to_move) : 0ULL;
+        U64 qs_pinned = board.blockers_for_king(board.side_to_move);
         for (int i = 0; i < list.count; i++) {
             Move m = pick_best_move(list, qs_scores, i);
             
@@ -741,13 +743,13 @@ namespace Search {
                 }
             }
 
+            if (!board.is_legal(m, qs_checkers, qs_pinned)) {
+                continue;
+            }
+
             Piece moved_piece = board.piece_on(m.from());
             board.make_move(m);
             TT.prefetch(board.hash_key);
-            if (board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE)) {
-                board.unmake_move(m);
-                continue;
-            }
             legal_moves++;
             td.move_stack[ply + 1] = m;
             td.piece_stack[ply + 1] = moved_piece;
@@ -957,16 +959,14 @@ namespace Search {
                 score_qs_moves(td, board, pc_list, tt_move, pc_scores);
                 int see_thresh = std::max(1, r_beta - eval);
                 if (NNUE::is_enabled()) see_thresh = std::max(1, see_thresh * 2 / 3);
+                U64 pc_pinned = board.blockers_for_king(board.side_to_move);
                 for (int i = 0; i < pc_list.count; i++) {
                     Move pm = pick_best_move(pc_list, pc_scores, i);
                     if (pm.flags() >= N_PROMO && pm.flags() < N_PROMO_CAP && pm.flags() != Q_PROMO) continue;
                     if (!see_ge(board, pm, see_thresh)) continue;
+                    if (!board.is_legal(pm, 0ULL, pc_pinned)) continue;
                     Piece mp = board.piece_on(pm.from());
                     board.make_move(pm);
-                    if (board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE)) {
-                        board.unmake_move(pm);
-                        continue;
-                    }
                     td.move_stack[ply + 1] = pm;
                     td.piece_stack[ply + 1] = mp;
                     int pc_score = -quiescence(td, board, -r_beta, -r_beta + 1, ply + 1);
@@ -1029,10 +1029,13 @@ namespace Search {
         uint16_t captures_searched[64];
         int num_captures_searched = 0;
         Color stm = board.side_to_move;
+        U64 node_checkers = in_check ? board.checkers_for(stm) : 0ULL;
+        U64 node_pinned = board.blockers_for_king(stm);
         
         Move m;
         while ((m = picker.next()).move != 0) {
             if (m.move == excluded_move) continue;
+            if (!board.is_legal(m, node_checkers, node_pinned)) continue;
 
             bool is_capture = (m.flags() == CAPTURE || m.flags() == EP_CAPTURE || m.flags() >= N_PROMO_CAP);
             bool is_quiet_underpromo = (m.flags() >= N_PROMO && m.flags() < Q_PROMO);
@@ -1086,10 +1089,6 @@ namespace Search {
             TT.prefetch(board.hash_key);
             td.move_stack[ply + 1] = m; // record for countermove/continuation history at the child node
             td.piece_stack[ply + 1] = moved_piece;
-            if (board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE)) {
-                board.unmake_move(m);
-                continue;
-            }
             legal_moves++;
             if (is_reducible_quiet) {
                 quiet_moves++;
@@ -1839,20 +1838,25 @@ namespace Search {
         if (depth == 0) return 1ULL;
         
         MoveList list;
-        if (board.is_in_check(board.side_to_move)) {
+        U64 checkers = board.checkers_for(board.side_to_move);
+        if (checkers) {
             MoveGen::generate_evasions(board, list, false);
         } else {
             MoveGen::generate_pseudo_legal(board, list, false);
         }
         
+        U64 pinned = board.blockers_for_king(board.side_to_move);
         uint64_t total = 0;
         for (int i = 0; i < list.count; i++) {
             Move m = list.moves[i];
-            board.make_move(m);
-            if (!board.is_in_check((board.side_to_move == WHITE) ? BLACK : WHITE)) {
+            if (!board.is_legal(m, checkers, pinned)) continue;
+            if (depth == 1) {
+                total++;
+            } else {
+                board.make_move(m);
                 total += perft(board, depth - 1);
+                board.unmake_move(m);
             }
-            board.unmake_move(m);
         }
         return total;
     }

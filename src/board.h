@@ -107,6 +107,11 @@ public:
 
     bool is_in_check(Color c) const;
     bool is_attacked(Square sq, Color attacker) const;
+    bool is_attacked_occ(Square sq, Color attacker, U64 occ) const;
+    U64 checkers_for(Color c) const;
+    U64 blockers_for_king(Color c) const;
+    bool is_legal(Move m, U64 checkers, U64 blockers) const;
+    bool is_legal(Move m) const;
     bool gives_check(Move m) const;
     bool is_pseudo_legal(uint16_t move_bits) const;
 };

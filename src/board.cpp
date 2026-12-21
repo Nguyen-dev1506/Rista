@@ -381,25 +381,102 @@ void Board::copy_from(const Board& src) {
     }
 }
 
-bool Board::is_attacked(Square sq, Color attacker) const {
+bool Board::is_attacked_occ(Square sq, Color attacker, U64 occ) const {
     if (attacker == WHITE) {
         if (Bitboards::PawnAttacks[BLACK][sq] & pieces[W_PAWN]) return true;
         if (Bitboards::KnightAttacks[sq] & pieces[W_KNIGHT]) return true;
         if (Bitboards::KingAttacks[sq] & pieces[W_KING]) return true;
-        U64 b_att = Magic::get_bishop_attacks(sq, colors[BOTH]);
+        U64 b_att = Magic::get_bishop_attacks(sq, occ);
         if (b_att & (pieces[W_BISHOP] | pieces[W_QUEEN])) return true;
-        U64 r_att = Magic::get_rook_attacks(sq, colors[BOTH]);
+        U64 r_att = Magic::get_rook_attacks(sq, occ);
         if (r_att & (pieces[W_ROOK] | pieces[W_QUEEN])) return true;
     } else {
         if (Bitboards::PawnAttacks[WHITE][sq] & pieces[B_PAWN]) return true;
         if (Bitboards::KnightAttacks[sq] & pieces[B_KNIGHT]) return true;
         if (Bitboards::KingAttacks[sq] & pieces[B_KING]) return true;
-        U64 b_att = Magic::get_bishop_attacks(sq, colors[BOTH]);
+        U64 b_att = Magic::get_bishop_attacks(sq, occ);
         if (b_att & (pieces[B_BISHOP] | pieces[B_QUEEN])) return true;
-        U64 r_att = Magic::get_rook_attacks(sq, colors[BOTH]);
+        U64 r_att = Magic::get_rook_attacks(sq, occ);
         if (r_att & (pieces[B_ROOK] | pieces[B_QUEEN])) return true;
     }
     return false;
+}
+
+bool Board::is_attacked(Square sq, Color attacker) const {
+    return is_attacked_occ(sq, attacker, colors[BOTH]);
+}
+
+U64 Board::checkers_for(Color c) const {
+    Color them = (c == WHITE) ? BLACK : WHITE;
+    U64 king_bb = pieces[(c == WHITE) ? W_KING : B_KING];
+    if (!king_bb) return 0ULL;
+    Square ksq = static_cast<Square>(lsb(king_bb));
+    U64 occ_all = colors[BOTH];
+    return (Bitboards::PawnAttacks[c][ksq] & pieces[(them == WHITE) ? W_PAWN : B_PAWN])
+         | (Bitboards::KnightAttacks[ksq] & pieces[(them == WHITE) ? W_KNIGHT : B_KNIGHT])
+         | (Magic::get_bishop_attacks(ksq, occ_all) & (pieces[(them == WHITE) ? W_BISHOP : B_BISHOP] | pieces[(them == WHITE) ? W_QUEEN : B_QUEEN]))
+         | (Magic::get_rook_attacks(ksq, occ_all) & (pieces[(them == WHITE) ? W_ROOK : B_ROOK] | pieces[(them == WHITE) ? W_QUEEN : B_QUEEN]));
+}
+
+U64 Board::blockers_for_king(Color c) const {
+    Color them = (c == WHITE) ? BLACK : WHITE;
+    U64 king_bb = pieces[(c == WHITE) ? W_KING : B_KING];
+    if (!king_bb) return 0ULL;
+    Square ksq = static_cast<Square>(lsb(king_bb));
+    U64 snipers = (Magic::get_rook_attacks(ksq, 0ULL) & (pieces[(them == WHITE) ? W_ROOK : B_ROOK] | pieces[(them == WHITE) ? W_QUEEN : B_QUEEN]))
+                | (Magic::get_bishop_attacks(ksq, 0ULL) & (pieces[(them == WHITE) ? W_BISHOP : B_BISHOP] | pieces[(them == WHITE) ? W_QUEEN : B_QUEEN]));
+    U64 blockers = 0ULL;
+    U64 occ_all = colors[BOTH];
+    while (snipers) {
+        Square ssq = static_cast<Square>(pop_lsb(snipers));
+        U64 b = Bitboards::BetweenBB[ksq][ssq] & occ_all;
+        if (b && !(b & (b - 1))) {
+            blockers |= b;
+        }
+    }
+    return blockers;
+}
+
+bool Board::is_legal(Move m, U64 checkers, U64 blockers) const {
+    Color us = side_to_move;
+    Color them = (us == WHITE) ? BLACK : WHITE;
+    U64 king_bb = pieces[(us == WHITE) ? W_KING : B_KING];
+    if (!king_bb) return false;
+    Square ksq = static_cast<Square>(lsb(king_bb));
+    Square from = m.from();
+    Square to = m.to();
+    uint16_t flags = m.flags();
+
+    if (flags == EP_CAPTURE) {
+        Square capsq = static_cast<Square>((us == WHITE) ? (to - 8) : (to + 8));
+        U64 occ_after = (colors[BOTH] ^ (1ULL << from) ^ (1ULL << capsq)) | (1ULL << to);
+        return !(Magic::get_rook_attacks(ksq, occ_after) & (pieces[(them == WHITE) ? W_ROOK : B_ROOK] | pieces[(them == WHITE) ? W_QUEEN : B_QUEEN]))
+            && !(Magic::get_bishop_attacks(ksq, occ_after) & (pieces[(them == WHITE) ? W_BISHOP : B_BISHOP] | pieces[(them == WHITE) ? W_QUEEN : B_QUEEN]))
+            && !(Bitboards::KnightAttacks[ksq] & pieces[(them == WHITE) ? W_KNIGHT : B_KNIGHT])
+            && !(Bitboards::PawnAttacks[us][ksq] & (pieces[(them == WHITE) ? W_PAWN : B_PAWN] & ~(1ULL << capsq)));
+    }
+
+    if (from == ksq) {
+        if (flags == KING_CASTLE || flags == QUEEN_CASTLE) {
+            return true;
+        }
+        U64 occ_no_king = colors[BOTH] ^ (1ULL << ksq);
+        return !is_attacked_occ(to, them, occ_no_king);
+    }
+
+    if (checkers) {
+        if (checkers & (checkers - 1)) return false;
+        Square csq = static_cast<Square>(lsb(checkers));
+        if (!((1ULL << to) & (checkers | Bitboards::BetweenBB[ksq][csq]))) {
+            return false;
+        }
+    }
+
+    return !(blockers & (1ULL << from)) || (Bitboards::LineBB[from][to] & (1ULL << ksq));
+}
+
+bool Board::is_legal(Move m) const {
+    return is_legal(m, checkers_for(side_to_move), blockers_for_king(side_to_move));
 }
 
 bool Board::is_in_check(Color c) const {

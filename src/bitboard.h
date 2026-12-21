@@ -37,6 +37,8 @@ namespace Bitboards {
     extern U64 KnightAttacks[64];
     extern U64 KingAttacks[64];
     extern U64 PawnAttacks[2][64];
+    extern U64 LineBB[64][64];
+    extern U64 BetweenBB[64][64];
     
     void init();
     
