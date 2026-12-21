@@ -25,6 +25,7 @@ extern "C" {
 namespace Search {
     alignas(64) std::atomic<bool> time_over(false);
     alignas(64) std::atomic<bool> abort_allowed(false);
+    alignas(64) std::atomic<bool> is_pondering(false);
     std::atomic<bool> own_book(true);
     static bool silent_info = false;
     // A/B test switches (default true = current behavior unchanged).
@@ -32,6 +33,7 @@ namespace Search {
     std::atomic<bool> improving_bonus_on(true);
     std::atomic<bool> singular_ext_on(true);
     std::chrono::time_point<std::chrono::steady_clock> start_time;
+    std::atomic<long long> start_time_ns(0);
     int max_time_ms = 0;
     long long max_nodes = 0;   // 0 = khong gioi han (xem search.h) // hard limit: absolute cutoff, checked mid-search by check_time()
     // Soft limit: target used only to decide whether to start another ID
@@ -220,14 +222,21 @@ namespace Search {
                (td.thread_id > 0 || abort_allowed.load(std::memory_order_relaxed));
     }
 
+    void ponderhit() {
+        start_time_ns.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_release);
+        is_pondering.store(false, std::memory_order_release);
+    }
+
     void check_time(int thread_id) {
+        if (is_pondering.load(std::memory_order_acquire)) return;
         if (max_nodes > 0 && static_cast<long long>(get_total_nodes()) >= max_nodes) {
             time_over.store(true, std::memory_order_relaxed);
             return;
         }
         if (thread_id == 0 && max_time_ms > 0) {
-            auto now = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count() >= max_time_ms) {
+            long long now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
+            long long elapsed_ms = (now_ns - start_time_ns.load(std::memory_order_relaxed)) / 1000000LL;
+            if (elapsed_ms >= max_time_ms) {
                 time_over.store(true, std::memory_order_relaxed);
             }
         }
@@ -1347,9 +1356,9 @@ namespace Search {
         for (int d = 1; d <= depth_limit; d++) {
             if (thread_id == 0) {
                 abort_allowed.store(d >= 2, std::memory_order_relaxed);
-                if (d > 1 && max_time_ms > 0) {
-                    auto now = std::chrono::steady_clock::now();
-                    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time).count();
+                if (!is_pondering.load(std::memory_order_acquire) && d > 1 && max_time_ms > 0) {
+                    long long now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
+                    long long elapsed_ms = (now_ns - start_time_ns.load(std::memory_order_relaxed)) / 1000000LL;
                     if (elapsed_ms >= effective_soft_ms.load(std::memory_order_relaxed)) {
                         break;
                     }
@@ -1511,6 +1520,7 @@ namespace Search {
         }
 
         start_time = std::chrono::steady_clock::now();
+        start_time_ns.store(start_time.time_since_epoch().count(), std::memory_order_release);
         tb_needs_lock = (num_threads > 1);
         max_time_ms = hard_time_ms;
         max_nodes = node_limit;
@@ -1631,8 +1641,8 @@ namespace Search {
 
         run_worker(0, board, depth_limit, soft_time_ms);
 
-        if (infinite) {
-            while (!time_over.load(std::memory_order_relaxed)) {
+        if (infinite || is_pondering.load(std::memory_order_acquire)) {
+            while ((infinite || is_pondering.load(std::memory_order_acquire)) && !time_over.load(std::memory_order_relaxed)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
         }

@@ -290,7 +290,7 @@ namespace Eval {
 
         if (NNUE::is_enabled()) {
             board.ensure_accumulator();
-            int nnue_eval = NNUE::evaluate(board, board.accum_history[board.state_ply]);
+            int nnue_eval = NNUE::evaluate(board, board.accum_history[board.accum_idx[board.state_ply]]);
 
             int w_pawns = board.pawn_cnt[WHITE];
             int b_pawns = board.pawn_cnt[BLACK];

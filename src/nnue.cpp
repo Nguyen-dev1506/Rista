@@ -200,8 +200,6 @@ namespace NNUE {
             _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i), vb0);
             _mm256_store_si256(reinterpret_cast<__m256i*>(accum.b + i + 16), vb1);
         }
-        accum.gen[WHITE] = g_generation;
-        accum.gen[BLACK] = g_generation;
     }
 
     void refresh_perspective(const Board& board, Color perspective, FinnyTable& finny, Accumulator& accum) {
@@ -221,6 +219,11 @@ namespace NNUE {
             entry.gen = g_generation;
         }
 
+        const int16_t* sub_ptrs[32];
+        const int16_t* add_ptrs[32];
+        int n_sub = 0;
+        int n_add = 0;
+
         for (int p = 0; p < 12; ++p) {
             U64 old_bb = entry.pieces[p];
             U64 new_bb = board.pieces[p];
@@ -235,7 +238,7 @@ namespace NNUE {
                 Square sq = static_cast<Square>(std::countr_zero(rem));
                 rem &= rem - 1;
                 int idx = feature_idx(perspective, bucket, hm, pc, pt, sq);
-                sub_feature(entry.accum, &l0w[static_cast<std::size_t>(idx) * HIDDEN_SIZE]);
+                sub_ptrs[n_sub++] = &l0w[static_cast<std::size_t>(idx) * HIDDEN_SIZE];
             }
 
             U64 add = new_bb & diff;
@@ -243,15 +246,43 @@ namespace NNUE {
                 Square sq = static_cast<Square>(std::countr_zero(add));
                 add &= add - 1;
                 int idx = feature_idx(perspective, bucket, hm, pc, pt, sq);
-                add_feature(entry.accum, &l0w[static_cast<std::size_t>(idx) * HIDDEN_SIZE]);
+                add_ptrs[n_add++] = &l0w[static_cast<std::size_t>(idx) * HIDDEN_SIZE];
             }
 
             entry.pieces[p] = new_bb;
         }
 
         int16_t* dst = (perspective == WHITE) ? accum.w : accum.b;
-        std::memcpy(dst, entry.accum, HIDDEN_SIZE * sizeof(int16_t));
-        accum.gen[perspective] = g_generation;
+        if (n_sub == 0 && n_add == 0) {
+            std::memcpy(dst, entry.accum, HIDDEN_SIZE * sizeof(int16_t));
+            return;
+        }
+
+        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+            __m256i v = _mm256_load_si256(reinterpret_cast<const __m256i*>(entry.accum + i));
+            int s = 0;
+            for (; s + 4 <= n_sub; s += 4) {
+                v = _mm256_sub_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s] + i)));
+                v = _mm256_sub_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s + 1] + i)));
+                v = _mm256_sub_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s + 2] + i)));
+                v = _mm256_sub_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s + 3] + i)));
+            }
+            for (; s < n_sub; ++s) {
+                v = _mm256_sub_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s] + i)));
+            }
+            int a = 0;
+            for (; a + 4 <= n_add; a += 4) {
+                v = _mm256_add_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(add_ptrs[a] + i)));
+                v = _mm256_add_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(add_ptrs[a + 1] + i)));
+                v = _mm256_add_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(add_ptrs[a + 2] + i)));
+                v = _mm256_add_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(add_ptrs[a + 3] + i)));
+            }
+            for (; a < n_add; ++a) {
+                v = _mm256_add_epi16(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(add_ptrs[a] + i)));
+            }
+            _mm256_store_si256(reinterpret_cast<__m256i*>(entry.accum + i), v);
+            _mm256_store_si256(reinterpret_cast<__m256i*>(dst + i), v);
+        }
     }
 
     static inline void update_perspective(const int16_t* src, int16_t* dst,
@@ -311,7 +342,7 @@ namespace NNUE {
     void apply_dirty_perspective(Color perspective, Square king_sq,
                                  const Accumulator& src, Accumulator& dst,
                                  const DirtyPiece& dirty) {
-        if (!g_loaded || src.gen[perspective] != g_generation) return;
+        if (!g_loaded) return;
 
         uint8_t bh = king_bucket_hm(perspective, king_sq);
         int bucket = bh >> 1;
@@ -339,7 +370,6 @@ namespace NNUE {
         const int16_t* src_ptr = (perspective == WHITE) ? src.w : src.b;
         int16_t* dst_ptr       = (perspective == WHITE) ? dst.w : dst.b;
         update_perspective(src_ptr, dst_ptr, adds, dirty.num_add, subs, dirty.num_sub);
-        dst.gen[perspective] = g_generation;
     }
 
     int evaluate(const Board& board, const Accumulator& accum) {

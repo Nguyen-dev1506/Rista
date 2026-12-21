@@ -4,6 +4,9 @@ CXXFLAGS = -O3 -Wall -Wextra -std=c++20 -march=native -pthread -Isrc -DTB_HAVE_T
 ifeq ($(EMBED_NNUE),1)
 CXXFLAGS += -DEMBED_NNUE
 endif
+ifneq ($(OS),Windows_NT)
+LTO ?= 1
+endif
 ifeq ($(LTO),1)
 CXXFLAGS += -flto
 endif

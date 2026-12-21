@@ -376,6 +376,7 @@ namespace UCI {
                 long long nodes_limit = 0;
                 int mate_moves = 0;
                 bool saw_infinite = false;
+                bool has_ponder = false;
                 bool saw_limit = false;   // co doc duoc MOT gioi han hop le nao chua
                 auto rd_i = [&](int& out) {
                     if (iss >> out) { saw_limit = true; return; }
@@ -401,7 +402,7 @@ namespace UCI {
                     else if (token == "movestogo") rd_i64(movestogo);
                     else if (token == "movetime") { rd_i64(time); has_movetime = true; }
                     else if (token == "infinite") { depth = 64; saw_infinite = true; saw_limit = true; }
-                    else if (token == "ponder") { depth = 64; saw_infinite = true; saw_limit = true; }
+                    else if (token == "ponder") { has_ponder = true; depth = 64; saw_limit = true; }
                     else if (token == "nodes") { rd_ll(nodes_limit); has_nodes = true; }
                     else if (token == "mate") rd_i(mate_moves);
                 }
@@ -441,8 +442,11 @@ namespace UCI {
                     search_thread.join();
                 }
                 Search::time_over = false;
+                Search::is_pondering.store(has_ponder, std::memory_order_release);
                 search_thread = std::thread(Search::start_search, std::cref(board), depth, hard_ms, soft_ms,
                                             num_threads, nodes_limit, saw_infinite);
+            } else if (token == "ponderhit") {
+                Search::ponderhit();
             } else if (token == "stop") {
                 Search::time_over = true;
                 if (search_thread.joinable()) {

@@ -23,6 +23,8 @@ static inline bool ep_is_capturable(Color side, U64 pawns_bb, Square ep_sq) {
 Board::Board() {
     state_history.resize(1024);
     accum_history.resize(1024);
+    accum_idx.resize(1024);
+    accum_gen.resize(1024);
     dirty_history.resize(1024);
     set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
 }
@@ -256,10 +258,12 @@ bool Board::set_fen(const std::string& fen) {
     compute_hash();
     if (accum_history.size() < state_history.size()) {
         accum_history.resize(state_history.size());
+        accum_idx.resize(state_history.size());
+        accum_gen.resize(state_history.size());
         dirty_history.resize(state_history.size());
     }
-    accum_history[0].gen[WHITE] = 0;
-    accum_history[0].gen[BLACK] = 0;
+    accum_idx[0] = 0;
+    accum_gen[0] = {0, 0};
     for (auto& side : finny_table.entries) {
         for (auto& entry : side) {
             entry.gen = 0;
@@ -270,29 +274,36 @@ bool Board::set_fen(const std::string& fen) {
 
 void Board::ensure_accumulator() const {
     uint32_t gen = NNUE::current_generation();
-    NNUE::Accumulator& cur = accum_history[state_ply];
-    if (cur.gen[WHITE] == gen && cur.gen[BLACK] == gen) return;
+    int cur_idx = accum_idx[state_ply];
+    if (accum_gen[cur_idx][WHITE] == gen && accum_gen[cur_idx][BLACK] == gen) return;
 
+    NNUE::Accumulator& cur = accum_history[cur_idx];
     for (int c = 0; c < 2; ++c) {
         Color perspective = static_cast<Color>(c);
-        if (cur.gen[c] == gen) continue;
+        if (accum_gen[cur_idx][c] == gen) continue;
 
         int p = state_ply;
         bool need_refresh = false;
-        while (p > 0 && accum_history[p].gen[c] != gen) {
-            if (dirty_history[p].refresh[c]) {
+        while (p > 0 && accum_gen[accum_idx[p]][c] != gen) {
+            if (dirty_history[p].refresh[c] || (state_ply - p) > 8) {
                 need_refresh = true;
                 break;
             }
             --p;
         }
 
-        if (need_refresh || accum_history[p].gen[c] != gen) {
+        if (need_refresh || accum_gen[accum_idx[p]][c] != gen) {
             NNUE::refresh_perspective(*this, perspective, finny_table, cur);
+            accum_gen[cur_idx][c] = gen;
         } else {
             Square ksq = static_cast<Square>(std::countr_zero(pieces[(perspective == WHITE) ? W_KING : B_KING]));
             for (int i = p + 1; i <= state_ply; ++i) {
-                NNUE::apply_dirty_perspective(perspective, ksq, accum_history[i - 1], accum_history[i], dirty_history[i]);
+                int src_idx = accum_idx[i - 1];
+                int dst_idx = accum_idx[i];
+                if (src_idx != dst_idx) {
+                    NNUE::apply_dirty_perspective(perspective, ksq, accum_history[src_idx], accum_history[dst_idx], dirty_history[i]);
+                    accum_gen[dst_idx][c] = gen;
+                }
             }
         }
     }
@@ -334,31 +345,35 @@ void Board::copy_from(const Board& src) {
     size_t needed = static_cast<size_t>(src.state_ply + 130);
     if (state_history.size() < needed) state_history.resize(needed);
     if (accum_history.size() < needed) accum_history.resize(needed);
+    if (accum_idx.size() < needed) accum_idx.resize(needed);
+    if (accum_gen.size() < needed) accum_gen.resize(needed);
     if (dirty_history.size() < needed) dirty_history.resize(needed);
 
     if (src.state_ply > 0) {
         std::copy_n(src.state_history.data(), src.state_ply, state_history.data());
     }
     for (int i = 0; i < src.state_ply; ++i) {
-        accum_history[i].gen[WHITE] = 0;
-        accum_history[i].gen[BLACK] = 0;
+        accum_idx[i] = i;
+        accum_gen[i] = {0, 0};
     }
+    accum_idx[src.state_ply] = src.state_ply;
     for (auto& side : finny_table.entries) {
         for (auto& entry : side) {
             entry.gen = 0;
         }
     }
     uint32_t gen = NNUE::current_generation();
+    int src_cur = src.accum_idx[src.state_ply];
     for (int c = 0; c < 2; ++c) {
-        if (src.accum_history[src.state_ply].gen[c] == gen) {
+        if (src.accum_gen[src_cur][c] == gen) {
             std::memcpy(
                 (c == WHITE) ? accum_history[src.state_ply].w : accum_history[src.state_ply].b,
-                (c == WHITE) ? src.accum_history[src.state_ply].w : src.accum_history[src.state_ply].b,
+                (c == WHITE) ? src.accum_history[src_cur].w : src.accum_history[src_cur].b,
                 NNUE::HIDDEN_SIZE * sizeof(int16_t)
             );
-            accum_history[src.state_ply].gen[c] = gen;
+            accum_gen[src.state_ply][c] = gen;
         } else {
-            accum_history[src.state_ply].gen[c] = 0;
+            accum_gen[src.state_ply][c] = 0;
             if (src.state_ply > 0) {
                 dirty_history[src.state_ply].refresh[c] = true;
             }
@@ -407,6 +422,8 @@ void Board::make_move(Move m) {
         size_t new_sz = state_history.size() * 2;
         state_history.resize(new_sz);
         accum_history.resize(new_sz);
+        accum_idx.resize(new_sz);
+        accum_gen.resize(new_sz);
         dirty_history.resize(new_sz);
     }
     int hist_idx = state_ply;
@@ -420,8 +437,8 @@ void Board::make_move(Move m) {
                                 {bishop_cnt[WHITE], bishop_cnt[BLACK]},
                                 {major_cnt[WHITE], major_cnt[BLACK]},
                                 total_pieces, EMPTY_PIECE};
-    accum_history[hist_idx + 1].gen[WHITE] = 0;
-    accum_history[hist_idx + 1].gen[BLACK] = 0;
+    accum_idx[hist_idx + 1] = hist_idx + 1;
+    accum_gen[hist_idx + 1] = {0, 0};
     NNUE::DirtyPiece& dp = dirty_history[hist_idx + 1];
     dp.num_add = 0;
     dp.num_sub = 0;
@@ -696,6 +713,8 @@ void Board::make_null_move() {
         size_t new_sz = state_history.size() * 2;
         state_history.resize(new_sz);
         accum_history.resize(new_sz);
+        accum_idx.resize(new_sz);
+        accum_gen.resize(new_sz);
         dirty_history.resize(new_sz);
     }
     state_history[state_ply] = {en_passant, castle_rights, half_moves, hash_key, pawn_key,
@@ -709,8 +728,7 @@ void Board::make_null_move() {
                                 {major_cnt[WHITE], major_cnt[BLACK]},
                                 total_pieces, EMPTY_PIECE};
     half_moves = 0;
-    accum_history[state_ply + 1].gen[WHITE] = 0;
-    accum_history[state_ply + 1].gen[BLACK] = 0;
+    accum_idx[state_ply + 1] = accum_idx[state_ply];
     dirty_history[state_ply + 1].num_add = 0;
     dirty_history[state_ply + 1].num_sub = 0;
     dirty_history[state_ply + 1].refresh[WHITE] = false;

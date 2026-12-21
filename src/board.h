@@ -90,6 +90,8 @@ public:
     
     std::vector<State> state_history;
     mutable std::vector<NNUE::Accumulator> accum_history;
+    mutable std::vector<int> accum_idx;
+    mutable std::vector<std::array<uint32_t, 2>> accum_gen;
     std::vector<NNUE::DirtyPiece> dirty_history;
     mutable NNUE::FinnyTable finny_table;
     int state_ply;

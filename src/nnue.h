@@ -38,10 +38,9 @@ namespace NNUE {
         return static_cast<uint8_t>((BUCKET_LAYOUT[half_idx] << 1) | hm_bit);
     }
 
-    struct alignas(32) Accumulator {
+    struct alignas(64) Accumulator {
         int16_t w[HIDDEN_SIZE];
         int16_t b[HIDDEN_SIZE];
-        uint32_t gen[2] = {0, 0};
     };
 
     struct DirtyPiece {
