@@ -1,8 +1,19 @@
 #include "tt.h"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace {
+    template <typename T>
+    inline T load_relaxed(const T& v) {
+        return std::atomic_ref<T>(const_cast<T&>(v)).load(std::memory_order_relaxed);
+    }
+
+    template <typename T>
+    inline void store_relaxed(T& v, T val) {
+        std::atomic_ref<T>(v).store(val, std::memory_order_relaxed);
+    }
+
     inline int score_from_tt(int tt_score, int ply) {
         if (tt_score >= TT_MATE_OR_TB_THRESHOLD) return tt_score - ply;
         if (tt_score <= -TT_MATE_OR_TB_THRESHOLD) return tt_score + ply;
@@ -42,17 +53,24 @@ bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& sco
     const uint16_t k16 = static_cast<uint16_t>(key);
     const TTCluster& cluster = clusters[cluster_index(key)];
     for (int i = 0; i < 3; i++) {
-        TTEntry e = cluster.entries[i];
-        if (e.depth8 != 0 && e.key16 == k16) {
-            int e_depth = static_cast<int>(e.depth8) - 1;
+        const TTEntry& e = cluster.entries[i];
+        uint8_t d8 = load_relaxed(e.depth8);
+        uint16_t ek16 = load_relaxed(e.key16);
+        if (d8 != 0 && ek16 == k16) {
+            int e_depth = static_cast<int>(d8) - 1;
+            uint16_t mv16 = load_relaxed(e.move16);
+            int16_t ev16 = load_relaxed(e.eval16);
+            int16_t sc16 = load_relaxed(e.score16);
+            uint8_t gpb = load_relaxed(e.gen_pv_bound);
+
             tt_found = true;
             tt_depth = e_depth;
-            best_move = e.move16;
-            tt_eval = e.eval16;
-            tt_pv = ((e.gen_pv_bound >> 2) & 1) != 0;
-            TTFlag flag = static_cast<TTFlag>(e.gen_pv_bound & 3);
+            best_move = mv16;
+            tt_eval = ev16;
+            tt_pv = ((gpb >> 2) & 1) != 0;
+            TTFlag flag = static_cast<TTFlag>(gpb & 3);
             tt_flag = flag;
-            int tt_score = score_from_tt(e.score16, ply);
+            int tt_score = score_from_tt(sc16, ply);
             score = tt_score;
 
             if (e_depth >= depth) {
@@ -89,19 +107,21 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
 
     for (int i = 0; i < 3; i++) {
         const TTEntry& e = cluster.entries[i];
-        if (e.depth8 == 0) {
+        uint8_t d8 = load_relaxed(e.depth8);
+        if (d8 == 0) {
             replace_idx = i;
             worst_val = -999999;
             continue;
         }
-        if (e.key16 == k16) {
+        if (load_relaxed(e.key16) == k16) {
             replace_idx = i;
             same_key = true;
             break;
         }
-        int e_depth = static_cast<int>(e.depth8) - 1;
-        int age_diff = (static_cast<int>(current_age) - static_cast<int>(e.gen_pv_bound >> 3)) & 31;
-        int val = e_depth - 4 * age_diff + ((e.gen_pv_bound & 4) ? 4 : 0) + ((e.gen_pv_bound & 3) == TT_EXACT ? 2 : 0);
+        int e_depth = static_cast<int>(d8) - 1;
+        uint8_t gpb = load_relaxed(e.gen_pv_bound);
+        int age_diff = (static_cast<int>(current_age) - static_cast<int>(gpb >> 3)) & 31;
+        int val = e_depth - 4 * age_diff + ((gpb & 4) ? 4 : 0) + ((gpb & 3) == TT_EXACT ? 2 : 0);
         if (val < worst_val) {
             worst_val = val;
             replace_idx = i;
@@ -111,38 +131,40 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
     TTEntry& slot = cluster.entries[replace_idx];
 
     if (same_key) {
-        TTEntry old_e = slot;
-        int e_depth = static_cast<int>(old_e.depth8) - 1;
+        int e_depth = static_cast<int>(load_relaxed(slot.depth8)) - 1;
+        uint16_t old_move16 = load_relaxed(slot.move16);
+        int16_t old_eval16 = load_relaxed(slot.eval16);
+        uint8_t old_gpb = load_relaxed(slot.gen_pv_bound);
 
         if (e_depth > clamped_depth) {
             if (clamped_depth == 0) {
                 return;
             }
-            slot.move16 = (old_e.move16 != 0) ? old_e.move16 : best_move;
-            slot.eval16 = (clamped_eval != TT_NO_EVAL) ? clamped_eval : old_e.eval16;
-            slot.gen_pv_bound = static_cast<uint8_t>((current_age << 3) | (old_e.gen_pv_bound & 4) | pv_bit | (old_e.gen_pv_bound & 3));
+            store_relaxed(slot.move16, (old_move16 != 0) ? old_move16 : best_move);
+            store_relaxed(slot.eval16, (clamped_eval != TT_NO_EVAL) ? clamped_eval : old_eval16);
+            store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | (old_gpb & 4) | pv_bit | (old_gpb & 3)));
             return;
         }
-        if (e_depth == clamped_depth && (old_e.gen_pv_bound & 3) == TT_EXACT && flag != TT_EXACT) {
-            slot.move16 = (best_move != 0 && old_e.move16 == 0) ? best_move : old_e.move16;
-            slot.gen_pv_bound = static_cast<uint8_t>((current_age << 3) | (old_e.gen_pv_bound & 4) | pv_bit | TT_EXACT);
+        if (e_depth == clamped_depth && (old_gpb & 3) == TT_EXACT && flag != TT_EXACT) {
+            store_relaxed(slot.move16, (best_move != 0 && old_move16 == 0) ? best_move : old_move16);
+            store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | (old_gpb & 4) | pv_bit | TT_EXACT));
             return;
         }
 
-        slot.move16 = (best_move != 0) ? best_move : old_e.move16;
-        slot.eval16 = (clamped_eval != TT_NO_EVAL) ? clamped_eval : old_e.eval16;
-        slot.score16 = static_cast<int16_t>(score);
-        slot.depth8 = new_depth8;
-        slot.gen_pv_bound = static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3));
+        store_relaxed(slot.move16, (best_move != 0) ? best_move : old_move16);
+        store_relaxed(slot.eval16, (clamped_eval != TT_NO_EVAL) ? clamped_eval : old_eval16);
+        store_relaxed(slot.score16, static_cast<int16_t>(score));
+        store_relaxed(slot.depth8, new_depth8);
+        store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3)));
         return;
     }
 
-    slot.key16 = k16;
-    slot.move16 = best_move;
-    slot.score16 = static_cast<int16_t>(score);
-    slot.eval16 = clamped_eval;
-    slot.depth8 = new_depth8;
-    slot.gen_pv_bound = static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3));
+    store_relaxed(slot.move16, best_move);
+    store_relaxed(slot.score16, static_cast<int16_t>(score));
+    store_relaxed(slot.eval16, clamped_eval);
+    store_relaxed(slot.depth8, new_depth8);
+    store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3)));
+    store_relaxed(slot.key16, k16);
 }
 
 uint16_t TranspositionTable::probe_move(U64 key) {
@@ -150,9 +172,9 @@ uint16_t TranspositionTable::probe_move(U64 key) {
     const uint16_t k16 = static_cast<uint16_t>(key);
     const TTCluster& cluster = clusters[cluster_index(key)];
     for (int i = 0; i < 3; i++) {
-        TTEntry e = cluster.entries[i];
-        if (e.depth8 != 0 && e.key16 == k16) {
-            return e.move16;
+        const TTEntry& e = cluster.entries[i];
+        if (load_relaxed(e.depth8) != 0 && load_relaxed(e.key16) == k16) {
+            return load_relaxed(e.move16);
         }
     }
     return 0;
@@ -166,7 +188,7 @@ int TranspositionTable::hashfull() const {
         const TTCluster& cluster = clusters[i];
         for (int j = 0; j < 3; j++) {
             const TTEntry& e = cluster.entries[j];
-            if (e.depth8 != 0 && ((e.gen_pv_bound >> 3) == current_age)) {
+            if (load_relaxed(e.depth8) != 0 && ((load_relaxed(e.gen_pv_bound) >> 3) == current_age)) {
                 used++;
             }
         }
