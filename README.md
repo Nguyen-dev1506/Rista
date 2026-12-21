@@ -4,11 +4,11 @@ Rista is a UCI chess engine written in C++20. I started working on it for fun be
 
 ## Features
 
-- Bitboard board representation with magic bitboards
-- Lazy SMP multi-threading with a persistent thread pool
-- Principal Variation Search (PVS) with Null Move Pruning, 1024-scaled LMR, Futility Pruning, ProbCut, Singular Extensions, and QSearch TT caching
-- Lazy staged move ordering (`MovePicker`) with 4-way atomic Transposition Table (`tt_pv` replacement protection), Killer moves, Countermoves, 4-ply Continuation History, Capture History SEE, and `minor`/`1-ply` Correction History
-- AVX2 NNUE evaluation with `(768 * 8 -> 768) x 2 -> 8` SCReLU architecture, mirrored king buckets, 8 material output buckets (`rista_768_k8_b8.nnue`), and endgame/material/50-move evaluation scaling, plus a classic HCE fallback
+- Bitboard board representation with magic bitboards, `LineBB`/`BetweenBB` pinners/blockers, and pre-make `is_legal()` legality checking
+- Lazy SMP multi-threading with a persistent thread pool and `go ponder` / `ponderhit` UCI time management
+- Principal Variation Search (PVS) with Null Move Pruning, 1024-scaled LMR, Futility Pruning, ProbCut, Singular Extensions, QSearch TT caching, and continuous `nodesEffort`/`fallingEval` Node Time Management
+- Lazy staged move ordering (`MovePicker`) with 32-byte 3-slot `std::atomic_ref` Transposition Table (`tt_pv` replacement protection), Killer moves, Countermoves, 6-ply Continuation History, Capture History SEE + malus, and `minor`/`1-ply` Correction History
+- AVX2 NNUE evaluation with `(768 * 8 -> 768) x 2 -> 8` SCReLU architecture, zero-copy `accum_idx` null-move, 4-feature tiled Finny refresh, mirrored king buckets, 8 material output buckets (`rista_768_k8_b8.nnue`), and endgame/material/50-move evaluation scaling, plus a classic HCE fallback
 - Syzygy tablebase probing via Fathom
 
 ## Building
