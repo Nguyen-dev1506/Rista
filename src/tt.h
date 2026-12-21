@@ -2,8 +2,8 @@
 #define TT_H
 
 #include "types.h"
-#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 enum TTFlag {
@@ -13,16 +13,20 @@ enum TTFlag {
 };
 
 struct TTEntry {
-    // Tear-free 64-bit atomic words. key_xor_data stores (key ^ data) so that
-    // concurrent reads/writes across threads can detect any torn pair via
-    // (key_xor_data ^ data) == key.
-    std::atomic<U64> key_xor_data;
-    std::atomic<U64> data;
+    uint16_t key16;
+    uint16_t move16;
+    int16_t  score16;
+    int16_t  eval16;
+    uint8_t  depth8;       // 0 = empty, 1..128 = depth 0..127
+    uint8_t  gen_pv_bound; // bits 0..1: TTFlag, bit 2: tt_pv, bits 3..7: age (0..31)
 };
+static_assert(sizeof(TTEntry) == 10, "TTEntry must be 10 bytes");
 
-struct alignas(64) TTCluster {
-    TTEntry entries[4];
-}; // 64 bytes = 1 cache line, 4-way set-associative bucket
+struct alignas(32) TTCluster {
+    TTEntry entries[3];
+    uint8_t padding[2];
+}; // 32 bytes = half cache line, 3-way set-associative bucket (+50% density vs 64B 4-slot)
+static_assert(sizeof(TTCluster) == 32, "TTCluster must be 32 bytes");
 
 constexpr int16_t TT_NO_EVAL = -32768; // sentinel: no cached static eval for this entry
 constexpr int TT_MATE_OR_TB_THRESHOLD = 27800; // normalizes both TB_WIN (28000) and MATE (30000)
@@ -46,7 +50,7 @@ public:
         }
     }
 
-    size_t size() const { return num_clusters * 4; }
+    size_t size() const { return num_clusters * 3; }
 
 private:
     inline size_t cluster_index(U64 key) const {
