@@ -348,6 +348,9 @@ namespace Search {
         if (ply > 3 && td.move_stack[ply - 3].move != 0 && td.piece_stack[ply - 3] != EMPTY_PIECE) {
             hist += td.cont_history[td.piece_stack[ply - 3]][td.move_stack[ply - 3].to()][curr_piece][m.to()];
         }
+        if (ply > 5 && td.move_stack[ply - 5].move != 0 && td.piece_stack[ply - 5] != EMPTY_PIECE) {
+            hist += td.cont_history[td.piece_stack[ply - 5]][td.move_stack[ply - 5].to()][curr_piece][m.to()] / 2;
+        }
         return hist;
     }
 
@@ -1262,6 +1265,9 @@ namespace Search {
                             if (ply > 3) {
                                 update_cont(ply - 3);
                             }
+                            if (ply > 5) {
+                                update_cont(ply - 5);
+                            }
                         } else if (is_capture) {
                             Piece attacker = board.piece_on(m.from());
                             Piece victim = board.piece_on(m.to());
@@ -1346,8 +1352,7 @@ namespace Search {
         int best_score = 0;
         int prev_iter_score = 0;
         uint16_t prev_best_move = 0;
-        int instability_count = 0;
-        int stability_count = 0;
+        double best_move_changes = 0.0;
 
         static constexpr int skipSize[20]  = { 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4 };
         static constexpr int skipPhase[20] = { 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7 };
@@ -1406,7 +1411,15 @@ namespace Search {
             prev_iter_score = best_score;
             best_score = score;
             
-            uint16_t current_best = (td.pv_len[0] > 0) ? td.pv[0][0].move : TT.probe_move(thread_board.hash_key);
+            uint16_t current_best = 0;
+            if (td.pv_len[0] > 0) {
+                current_best = td.pv[0][0].move;
+            } else {
+                uint16_t tt_m = TT.probe_move(thread_board.hash_key);
+                if (tt_m != 0 && thread_board.is_pseudo_legal(tt_m) && thread_board.is_legal(Move(tt_m))) {
+                    current_best = tt_m;
+                }
+            }
             if (current_best != 0) {
                 td.completed_depth = d;
                 td.best_score = best_score;
@@ -1442,51 +1455,41 @@ namespace Search {
                 }
                 
                 if (current_best != 0) {
-                    bool widened_this_iter = false;
-                    if (prev_best_move != 0 && current_best != prev_best_move) {
-                        instability_count++;
-                        stability_count = 0;
-                        if (instability_count >= 2 && max_time_ms > 0) {
-                            int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
-                            int max_soft = std::min(max_time_ms, std::max(soft_time_ms, soft_time_ms * 5 / 2));
-                            int widened = base_soft + soft_time_ms / 2;
-                            effective_soft_ms.store(std::min(widened, max_soft), std::memory_order_relaxed);
-                            widened_this_iter = true;
+                    if (max_time_ms > 0 && soft_time_ms < max_time_ms && d >= 4) {
+                        best_move_changes *= 0.5;
+                        if (prev_best_move != 0 && current_best != prev_best_move) {
+                            best_move_changes += 1.0;
                         }
-                    } else {
-                        instability_count = 0;
-                        stability_count++;
-                        if (d >= 8 && stability_count >= 5 && !is_mate_score(best_score) && max_time_ms > 0 && soft_time_ms < max_time_ms) {
-                            int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
-                            int min_soft = std::max(1, soft_time_ms * 2 / 3);
-                            if (base_soft > min_soft) {
-                                effective_soft_ms.store(std::max(min_soft, base_soft * 4 / 5), std::memory_order_relaxed);
+
+                        double effort = 1.0;
+                        if (d >= 5) {
+                            uint64_t total_iter_nodes = 0;
+                            uint64_t best_iter_nodes = 0;
+                            for (int ri = 0; ri < td.num_root_moves; ri++) {
+                                total_iter_nodes += td.root_move_nodes[ri];
+                                if (td.root_moves[ri] == current_best) {
+                                    best_iter_nodes = td.root_move_nodes[ri];
+                                }
+                            }
+                            if (total_iter_nodes > 0) {
+                                double best_frac = static_cast<double>(best_iter_nodes) / static_cast<double>(total_iter_nodes);
+                                effort = 1.52 - 1.12 * best_frac;
                             }
                         }
-                    }
-                    if (!widened_this_iter && d >= 7 && current_best == prev_best_move && !is_mate_score(best_score) && max_time_ms > 0 && soft_time_ms < max_time_ms) {
-                        uint64_t total_iter_nodes = 0;
-                        uint64_t best_iter_nodes = 0;
-                        for (int ri = 0; ri < td.num_root_moves; ri++) {
-                            total_iter_nodes += td.root_move_nodes[ri];
-                            if (td.root_moves[ri] == current_best) {
-                                best_iter_nodes = td.root_move_nodes[ri];
-                            }
+
+                        double falling = 1.0;
+                        if (!is_mate_score(best_score)) {
+                            falling = std::clamp(1.0 + static_cast<double>(prev_iter_score - best_score) / 100.0, 0.85, 1.50);
                         }
-                        if (total_iter_nodes > 0 && best_iter_nodes * 4 > total_iter_nodes * 3) {
-                            int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
-                            int min_soft = std::max(5, soft_time_ms / 2);
-                            int target_soft = std::max(min_soft, soft_time_ms * 65 / 100);
-                            if (base_soft > target_soft) {
-                                effective_soft_ms.store(target_soft, std::memory_order_relaxed);
-                            }
-                        }
-                    }
-                    if (!widened_this_iter && d >= 4 && prev_iter_score - best_score > 30 && max_time_ms > 0) {
-                        int base_soft = effective_soft_ms.load(std::memory_order_relaxed);
-                        int max_soft = std::min(max_time_ms, std::max(soft_time_ms, soft_time_ms * 5 / 2));
-                        int widened = base_soft + soft_time_ms / 2;
-                        effective_soft_ms.store(std::min(widened, max_soft), std::memory_order_relaxed);
+
+                        double instability = 1.0 + 0.12 * best_move_changes;
+                        int min_soft = std::max(1, soft_time_ms / 3);
+                        int target_soft = std::clamp(
+                            static_cast<int>(soft_time_ms * effort * falling * instability),
+                            min_soft,
+                            max_time_ms
+                        );
+                        effective_soft_ms.store(target_soft, std::memory_order_relaxed);
                     }
                     prev_best_move = current_best;
                 }
