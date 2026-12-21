@@ -449,6 +449,7 @@ namespace UCI {
                 Search::ponderhit();
             } else if (token == "stop") {
                 Search::time_over = true;
+                Search::is_pondering.store(false, std::memory_order_release);
                 if (search_thread.joinable()) {
                     search_thread.join();
                 }

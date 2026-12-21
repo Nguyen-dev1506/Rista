@@ -1508,7 +1508,7 @@ namespace Search {
         silent_info = false;
         abort_allowed.store(false, std::memory_order_relaxed);
         
-        if (!infinite && own_book.load()) {
+        if (!infinite && !is_pondering.load(std::memory_order_acquire) && own_book.load()) {
             ThreadData& td0 = get_thread_data(0);
             td0.thread_board.copy_from(board);
             uint16_t book_move = Book::get_move(td0.thread_board);
@@ -1527,7 +1527,7 @@ namespace Search {
         effective_soft_ms.store(soft_time_ms, std::memory_order_relaxed);
 
         int piece_count = board.total_pieces;
-        if (!infinite && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0) {
+        if (!infinite && !is_pondering.load(std::memory_order_acquire) && (unsigned)piece_count <= TB_LARGEST && board.castle_rights == 0) {
             uint64_t _white = board.colors[WHITE];
             uint64_t _black = board.colors[BLACK];
             uint64_t _kings = board.pieces[KING] | board.pieces[KING+6];
