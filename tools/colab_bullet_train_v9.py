@@ -213,9 +213,9 @@ def pack_v9_nnue(raw_payload: bytes, out_path: Path, network_scale: float = DEFA
     print(f"[PACK] Wrote {out_path} ({len(header) + len(raw_payload):,} bytes, crc32=0x{crc:08x})")
 
 
-def run(cmd: list[str], cwd: Path | None = None) -> None:
+def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
     print(f"[CMD] {' '.join(cmd)}")
-    subprocess.run(cmd, cwd=str(cwd) if cwd else None, check=True)
+    subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, check=True)
 
 
 def setup_bullet(bullet_dir: Path, trainer_dir: Path) -> None:
@@ -227,7 +227,16 @@ def setup_bullet(bullet_dir: Path, trainer_dir: Path) -> None:
     src_dir = trainer_dir / "src"
     src_dir.mkdir(exist_ok=True)
     (src_dir / "main.rs").write_text(RUST_MAIN_RS, encoding="utf-8")
-    run(["cargo", "build", "--release"], cwd=trainer_dir)
+
+    env = os.environ.copy()
+    if not env.get("CUDA_PATH"):
+        if Path("/usr/local/cuda").exists():
+            env["CUDA_PATH"] = "/usr/local/cuda"
+        else:
+            nvcc = shutil.which("nvcc")
+            if nvcc:
+                env["CUDA_PATH"] = str(Path(nvcc).resolve().parent.parent)
+    run(["cargo", "build", "--release"], cwd=trainer_dir, env=env)
 
 
 def trim_binpack_to_complete_chunks(path: Path) -> None:
