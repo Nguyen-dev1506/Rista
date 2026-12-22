@@ -171,17 +171,17 @@ namespace NNUE {
         std::memcpy(l0b, p, V9_L0B_BYTES);
         p += V9_L0B_BYTES;
 
-        // Pack L1 weights from file [bucket][in_512][out_16] -> [bucket][in_chunk_128][out_16][4]
+        // Pack L1 weights from file [bucket][out_16][in_512] -> [bucket][in_chunk_128][out_16][4]
         const int8_t* raw_l1w = reinterpret_cast<const int8_t*>(p);
         constexpr int n_chunks = V9_L1_IN / 4; // 128
         for (int b = 0; b < NUM_BUCKETS; ++b) {
-            const int8_t* src_b = raw_l1w + static_cast<std::size_t>(b) * V9_L1_IN * V9_L1_OUT;
+            const int8_t* src_b = raw_l1w + static_cast<std::size_t>(b) * V9_L1_OUT * V9_L1_IN;
             int8_t* dst_b = v9_l1w + static_cast<std::size_t>(b) * n_chunks * V9_L1_OUT * 4;
             for (int k = 0; k < n_chunks; ++k) {
                 for (int o = 0; o < V9_L1_OUT; ++o) {
                     for (int m = 0; m < 4; ++m) {
                         int in_idx = k * 4 + m;
-                        dst_b[(k * V9_L1_OUT + o) * 4 + m] = src_b[in_idx * V9_L1_OUT + o];
+                        dst_b[(k * V9_L1_OUT + o) * 4 + m] = src_b[o * V9_L1_IN + in_idx];
                     }
                 }
             }
@@ -282,7 +282,8 @@ namespace NNUE {
         }
 
         std::streamsize size = file.tellg();
-        if (size <= 0 || size > static_cast<std::streamsize>(V5_NET_BYTES + 64)) {
+        constexpr std::size_t MAX_NET_BYTES = std::max(V5_NET_BYTES + 64, V9_TOTAL_BYTES);
+        if (size <= 0 || size > static_cast<std::streamsize>(MAX_NET_BYTES)) {
             std::cout << "info string NNUE: invalid file size (" << size << " bytes)" << std::endl;
             return false;
         }

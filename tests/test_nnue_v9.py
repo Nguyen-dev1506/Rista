@@ -138,16 +138,17 @@ def eval_v9_reference(fen: str, weights) -> int:
     l1_in = pairwise(acc_stm) + pairwise(acc_ntm)
     bucket = max(0, min(7, (len(pieces) - 2) // 4))
 
-    # L1: [bucket][in_512][out_16]
+    # L1: [bucket][out_16][in_512] (matching Bullet SavedFormat::id("l1w").transpose())
     l1_acc = [0] * L1_OUT
-    b_off = bucket * L1_IN * L1_OUT
-    for i in range(L1_IN):
-        u = l1_in[i]
-        if u == 0:
-            continue
-        row = b_off + i * L1_OUT
-        for o in range(L1_OUT):
-            l1_acc[o] += u * l1w[row + o]
+    b_off = bucket * L1_OUT * L1_IN
+    for o in range(L1_OUT):
+        row = b_off + o * L1_IN
+        s = 0
+        for i in range(L1_IN):
+            u = l1_in[i]
+            if u != 0:
+                s += u * l1w[row + i]
+        l1_acc[o] = s
 
     dequant = 512.0 / (QA * QA * Q_L1)
     l1_b_off = bucket * L1_OUT

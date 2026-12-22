@@ -39,9 +39,9 @@ Q_L1 = 64
 DEFAULT_NETWORK_SCALE = 189.0
 
 SHARD_URLS = [
-    "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-05-may-16p.min-v2.v6.binpack",
-    "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-06-jun-16p.min-v2.v6.binpack",
-    "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-11-nov-16p.min-v2.v6.binpack",
+    "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-05-may-2tb7p.v6.min.relabel-BT4-tf13tune.binpack",
+    "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-06-jun-2tb7p.min-v2.v6.relabel-BT4-tf13tune.binpack",
+    "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-11-nov-2tb7p.min-v2.v6.relabel-BT4-tf13tune.binpack",
 ]
 
 RUST_CARGO_TOML = """\
@@ -63,7 +63,10 @@ use bullet_lib::{
         schedule::{TrainingSchedule, TrainingSteps, lr, wdl},
         settings::LocalSettings,
     },
-    value::{ValueTrainerBuilder, loader::DirectSequentialDataLoader},
+    value::{
+        ValueTrainerBuilder,
+        loader::sfbinpack::{MoveType, PieceType, SfBinpackLoader, TrainingDataEntry},
+    },
 };
 
 const BUCKET_LAYOUT: [usize; 32] = [
@@ -77,15 +80,24 @@ const BUCKET_LAYOUT: [usize; 32] = [
     7, 7, 7, 7,
 ];
 
+fn binpack_filter(entry: &TrainingDataEntry) -> bool {
+    entry.ply >= 16
+        && !entry.pos.is_checked(entry.pos.side_to_move())
+        && entry.score.unsigned_abs() <= 10000
+        && entry.mv.mtype() == MoveType::Normal
+        && entry.pos.piece_at(entry.mv.to()).piece_type() == PieceType::None
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let data_path = args.get(1).expect("Usage: rista_v9_trainer <data.bin> <out_dir> <superbatches>");
-    let out_dir = args.get(2).expect("Missing out_dir");
+    let out_dir = args.get(1).expect("Usage: rista_v9_trainer <out_dir> <superbatches> <binpack1> [binpack2...]");
     let superbatches: usize = args
-        .get(3)
+        .get(2)
         .expect("Missing superbatches")
         .parse()
         .expect("Invalid superbatches");
+    let data_paths: Vec<&str> = args.iter().skip(3).map(String::as_str).collect();
+    assert!(!data_paths.is_empty(), "Provide at least one .binpack path");
 
     let mut trainer = ValueTrainerBuilder::default()
         .dual_perspective()
@@ -97,9 +109,9 @@ fn main() {
             SavedFormat::id("l0b").round().quantise::<i16>(255),
             SavedFormat::id("l1w").transpose().round().quantise::<i8>(64),
             SavedFormat::id("l1b"),
-            SavedFormat::id("l2w"),
+            SavedFormat::id("l2w").transpose(),
             SavedFormat::id("l2b"),
-            SavedFormat::id("l3w"),
+            SavedFormat::id("l3w").transpose(),
             SavedFormat::id("l3b"),
         ])
         .loss_fn(|output, target| output.sigmoid().power_error(target, 2.5))
@@ -152,7 +164,7 @@ fn main() {
         batch_queue_size: 64,
     };
 
-    let data_loader = DirectSequentialDataLoader::new(&[data_path.as_str()]);
+    let data_loader = SfBinpackLoader::new_concat_multiple(&data_paths, 1024, 4, binpack_filter);
     trainer.run(&schedule, &settings, &data_loader);
 }
 """
@@ -173,6 +185,9 @@ def expected_v9_payload_size() -> int:
 
 def pack_v9_nnue(raw_payload: bytes, out_path: Path, network_scale: float = DEFAULT_NETWORK_SCALE) -> None:
     expected = expected_v9_payload_size()
+    # Bullet pads quantised.bin to a 64-byte multiple.
+    if expected < len(raw_payload) <= expected + 63 and len(raw_payload) % 64 == 0:
+        raw_payload = raw_payload[:expected]
     if len(raw_payload) != expected:
         raise ValueError(f"Payload size mismatch: got {len(raw_payload)} bytes, expected {expected}")
 
@@ -207,8 +222,6 @@ def setup_bullet(bullet_dir: Path, trainer_dir: Path) -> None:
     if not bullet_dir.exists():
         run(["git", "clone", "--depth", "1", "https://github.com/jw1912/bullet.git", str(bullet_dir)])
 
-    run(["cargo", "build", "--release", "-p", "bullet-utils"], cwd=bullet_dir)
-
     trainer_dir.mkdir(parents=True, exist_ok=True)
     (trainer_dir / "Cargo.toml").write_text(RUST_CARGO_TOML, encoding="utf-8")
     src_dir = trainer_dir / "src"
@@ -217,48 +230,47 @@ def setup_bullet(bullet_dir: Path, trainer_dir: Path) -> None:
     run(["cargo", "build", "--release"], cwd=trainer_dir)
 
 
-def prepare_data(data_dir: Path, bullet_utils_bin: Path, smoke: bool) -> Path:
+def trim_binpack_to_complete_chunks(path: Path) -> None:
+    """Truncate a partial .binpack download at the last complete BINP chunk boundary."""
+    n = path.stat().st_size
+    pos = 0
+    with path.open("r+b") as f:
+        while pos + 8 <= n:
+            f.seek(pos)
+            hdr = f.read(8)
+            if len(hdr) < 8 or hdr[:4] != b"BINP":
+                break
+            chunk_len = int.from_bytes(hdr[4:8], "little")
+            if pos + 8 + chunk_len > n:
+                break
+            pos += 8 + chunk_len
+        if pos == 0:
+            raise RuntimeError(f"No complete BINP chunk found in {path}")
+        if pos < n:
+            f.truncate(pos)
+            print(f"[SMOKE] Trimmed {path.name} to {pos:,} bytes (complete BINP chunks)")
+
+
+def prepare_data(data_dir: Path, smoke: bool) -> list[Path]:
     data_dir.mkdir(parents=True, exist_ok=True)
-    merged_bin = data_dir / ("smoke_test80.bullet" if smoke else "train_test80_bt4.bullet")
-    if merged_bin.exists() and merged_bin.stat().st_size > 0:
-        print(f"[DATA] Reusing existing {merged_bin}")
-        return merged_bin
-
     urls = SHARD_URLS[:1] if smoke else SHARD_URLS
-    converted_parts: list[Path] = []
-    for idx, url in enumerate(urls):
+    binpacks: list[Path] = []
+    for url in urls:
         name = Path(url).name
+        if smoke:
+            name = f"smoke_{name}"
         binpack_path = data_dir / name
-        bullet_part = data_dir / f"shard_{idx}.bullet"
-        if not binpack_path.exists():
+        part_path = data_dir / f"{name}.part"
+        if not binpack_path.exists() or binpack_path.stat().st_size == 0:
             if smoke:
-                # Download first ~128 MB only for rapid smoke validation
-                run(["curl", "-L", "-r", "0-134217727", "-o", str(binpack_path), url])
+                # Download first ~128 MB to .part, trim to complete BINP chunk boundary, then atomically rename.
+                run(["curl", "-fL", "--retry", "5", "--retry-delay", "5", "-r", "0-134217727", "-o", str(part_path), url])
+                trim_binpack_to_complete_chunks(part_path)
             else:
-                run(["curl", "-L", "-o", str(binpack_path), url])
-
-        if not bullet_part.exists():
-            run([
-                str(bullet_utils_bin),
-                "convert",
-                "--from", "binpack",
-                "--input", str(binpack_path),
-                "--output", str(bullet_part),
-                "--threads", "8",
-                "--strict-filter",
-            ])
-        converted_parts.append(bullet_part)
-
-    if len(converted_parts) == 1:
-        shutil.copy2(converted_parts[0], merged_bin)
-    else:
-        run([
-            str(bullet_utils_bin),
-            "interleave",
-            *[str(p) for p in converted_parts],
-            "--output", str(merged_bin),
-        ])
-    return merged_bin
+                run(["curl", "-fL", "-C", "-", "--retry", "5", "--retry-delay", "5", "-o", str(part_path), url])
+            part_path.replace(binpack_path)
+        binpacks.append(binpack_path)
+    return binpacks
 
 
 def main() -> int:
@@ -284,11 +296,10 @@ def main() -> int:
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
     setup_bullet(args.bullet_dir, trainer_dir)
-    bullet_utils_bin = args.bullet_dir / "target" / "release" / "bullet-utils"
-    data_bin = prepare_data(data_dir, bullet_utils_bin, args.smoke)
+    data_bins = prepare_data(data_dir, args.smoke)
 
     trainer_bin = trainer_dir / "target" / "release" / "rista_v9_trainer"
-    run([str(trainer_bin), str(data_bin), str(ckpt_dir), str(sb)])
+    run([str(trainer_bin), str(ckpt_dir), str(sb), *[str(p) for p in data_bins]])
 
     final_raw = ckpt_dir / f"rista_v9-{sb}" / "quantised.bin"
     if not final_raw.exists():
