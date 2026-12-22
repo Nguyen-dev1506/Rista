@@ -18,6 +18,16 @@ namespace NNUE {
     constexpr int QB         = 64;
     constexpr int EVAL_SCALE = 100;
 
+    // V9 Deep Pairwise constants (dual-format alongside legacy v5)
+    constexpr int   V9_FT_SIZE               = 512;
+    constexpr int   V9_PAIRWISE_SIZE         = V9_FT_SIZE / 2;       // 256
+    constexpr int   V9_L1_IN                 = V9_PAIRWISE_SIZE * 2; // 512
+    constexpr int   V9_L1_OUT                = 16;
+    constexpr int   V9_L2_IN                 = V9_L1_OUT * 2;        // 32 (SCReLU + CReLU)
+    constexpr int   V9_L2_OUT                = 32;
+    constexpr int   V9_Q_L1                  = 64;
+    constexpr float V9_DEFAULT_NETWORK_SCALE = 189.0f;
+
     // 32 half-board squares (files A-D, ranks 1-8) -> 8 mirrored king input buckets (0..7)
     constexpr int BUCKET_LAYOUT[32] = {
         0, 1, 2, 3,
