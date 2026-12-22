@@ -182,13 +182,13 @@ def eval_v9_reference(fen: str, weights) -> int:
     return int(nnue_eval * (310 + npm) / 372)
 
 
-def run_uci(cmds: list[str], engine_path: Path) -> str:
+def run_uci(cmds: list[str], engine_path: Path, timeout: int = 60) -> str:
     proc = subprocess.run(
         [str(engine_path)],
         input="\n".join(cmds + ["quit"]) + "\n",
         text=True,
         capture_output=True,
-        timeout=30,
+        timeout=timeout,
         check=True,
     )
     return proc.stdout

@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import zlib
 from pathlib import Path
 
@@ -133,13 +135,34 @@ fn main() {
             l3.forward(l2_out).select(output_buckets)
         });
 
+    let start_sb: usize = std::env::var("START_SUPERBATCH")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+
+    if let Ok(ckpt_path) = std::env::var("RESUME_CHECKPOINT") {
+        if !ckpt_path.is_empty() {
+            let opt_subdir = format!("{ckpt_path}/optimiser_state");
+            let load_dir = if std::path::Path::new(&opt_subdir).join("weights.bin").exists() {
+                opt_subdir
+            } else {
+                ckpt_path.clone()
+            };
+            println!("Resuming optimiser & weights from checkpoint: {load_dir} (start_sb={start_sb})");
+            trainer
+                .optimiser
+                .load_from_checkpoint(&load_dir)
+                .expect("Failed to load checkpoint");
+        }
+    }
+
     let schedule = TrainingSchedule {
         net_id: "rista_v9".to_string(),
         eval_scale: 325.0,
         steps: TrainingSteps {
             batch_size: 16_384,
             batches_per_superbatch: 6104,
-            start_superbatch: 1,
+            start_superbatch: start_sb,
             end_superbatch: superbatches,
         },
         wdl_scheduler: wdl::LinearWDL {
@@ -282,6 +305,50 @@ def prepare_data(data_dir: Path, smoke: bool) -> list[Path]:
     return binpacks
 
 
+def is_resumable_ckpt(ckpt_path: Path) -> bool:
+    if not (ckpt_path / "quantised.bin").is_file():
+        return False
+    opt_dir = ckpt_path / "optimiser_state"
+    base = opt_dir if opt_dir.is_dir() else ckpt_path
+    return all((base / fname).is_file() for fname in ("weights.bin", "momentum.bin", "velocity.bin"))
+
+
+def find_latest_resumable_ckpt(root_dir: Path) -> tuple[int, Path] | None:
+    if not root_dir.is_dir():
+        return None
+    best: tuple[int, Path] | None = None
+    for entry in root_dir.iterdir():
+        if not entry.is_dir():
+            continue
+        m = re.fullmatch(r"rista_v9-(\d+)", entry.name)
+        if not m:
+            continue
+        sb_num = int(m.group(1))
+        if is_resumable_ckpt(entry) and (best is None or sb_num > best[0]):
+            best = (sb_num, entry)
+    return best
+
+
+def sync_checkpoints_to_drive(ckpt_dir: Path, drive_ckpt_dir: Path) -> None:
+    drive_ckpt_dir.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(ckpt_dir.iterdir()):
+        if not entry.is_dir() or not re.fullmatch(r"rista_v9-\d+", entry.name):
+            continue
+        if not is_resumable_ckpt(entry):
+            continue
+        dst = drive_ckpt_dir / entry.name
+        if is_resumable_ckpt(dst):
+            continue
+        tmp_dst = drive_ckpt_dir / f".{entry.name}.tmp"
+        if tmp_dst.exists():
+            shutil.rmtree(tmp_dst, ignore_errors=True)
+        shutil.copytree(entry, tmp_dst)
+        if dst.exists():
+            shutil.rmtree(dst, ignore_errors=True)
+        tmp_dst.rename(dst)
+        print(f"\n[DRIVE] Synced checkpoint '{entry.name}' to {drive_ckpt_dir}", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Rista NNUE V9 Colab A100 Trainer")
     parser.add_argument("--work-dir", type=Path, default=Path("/content/rista_v9_work"))
@@ -289,6 +356,7 @@ def main() -> int:
     parser.add_argument("--drive-dir", type=Path, default=None)
     parser.add_argument("--superbatches", type=int, default=250)
     parser.add_argument("--smoke", action="store_true", help="Run rapid 2-superbatch smoke test")
+    parser.add_argument("--fresh", action="store_true", help="Ignore existing checkpoints and start from SB 1")
     parser.add_argument("--pack-only", nargs=2, metavar=("RAW_QUANT_BIN", "OUT_NNUE"),
                         help="Pack an existing raw Bullet quantised.bin into RSTNNV9 format")
     args = parser.parse_args()
@@ -303,12 +371,64 @@ def main() -> int:
     data_dir = args.work_dir / "data"
     ckpt_dir = args.work_dir / "checkpoints"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
+    drive_ckpt_dir = (args.drive_dir / "checkpoints") if (args.drive_dir and not args.smoke) else None
 
     setup_bullet(args.bullet_dir, trainer_dir)
     data_bins = prepare_data(data_dir, args.smoke)
 
-    trainer_bin = trainer_dir / "target" / "release" / "rista_v9_trainer"
-    run([str(trainer_bin), str(ckpt_dir), str(sb), *[str(p) for p in data_bins]])
+    start_sb = 1
+    resume_ckpt = ""
+    if not args.smoke and not args.fresh:
+        local_latest = find_latest_resumable_ckpt(ckpt_dir)
+        drive_latest = find_latest_resumable_ckpt(drive_ckpt_dir) if drive_ckpt_dir else None
+        chosen = None
+        if local_latest and drive_latest:
+            chosen = local_latest if local_latest[0] >= drive_latest[0] else drive_latest
+        else:
+            chosen = local_latest or drive_latest
+
+        if chosen is not None:
+            found_sb, found_path = chosen
+            if found_path.parent != ckpt_dir:
+                local_copy = ckpt_dir / found_path.name
+                if local_copy.exists():
+                    shutil.rmtree(local_copy, ignore_errors=True)
+                print(f"[RESUME] Restoring '{found_path.name}' from Drive to local SSD...")
+                shutil.copytree(found_path, local_copy)
+                found_path = local_copy
+            start_sb = found_sb + 1
+            resume_ckpt = str(found_path)
+            print(f"[RESUME] Found checkpoint at SB {found_sb}. Next SB: {start_sb}/{sb}")
+
+    if start_sb <= sb:
+        trainer_bin = trainer_dir / "target" / "release" / "rista_v9_trainer"
+        train_env = os.environ.copy()
+        train_env["START_SUPERBATCH"] = str(start_sb)
+        train_env["RESUME_CHECKPOINT"] = resume_ckpt
+
+        stop_sync = threading.Event()
+        sync_thread = None
+        if drive_ckpt_dir is not None:
+            def _backup_loop() -> None:
+                while not stop_sync.wait(30.0):
+                    try:
+                        sync_checkpoints_to_drive(ckpt_dir, drive_ckpt_dir)
+                    except Exception as exc:
+                        print(f"\n[DRIVE] Sync warning: {exc}", flush=True)
+
+            sync_thread = threading.Thread(target=_backup_loop, daemon=True)
+            sync_thread.start()
+
+        try:
+            run([str(trainer_bin), str(ckpt_dir), str(sb), *[str(p) for p in data_bins]], env=train_env)
+        finally:
+            stop_sync.set()
+            if sync_thread is not None:
+                sync_thread.join(timeout=5.0)
+            if drive_ckpt_dir is not None:
+                sync_checkpoints_to_drive(ckpt_dir, drive_ckpt_dir)
+    else:
+        print(f"[RESUME] Checkpoint already reached SB {start_sb - 1} >= {sb}; skipping training.")
 
     final_raw = ckpt_dir / f"rista_v9-{sb}" / "quantised.bin"
     if not final_raw.exists():
