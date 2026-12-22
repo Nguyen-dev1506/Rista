@@ -67,6 +67,7 @@ namespace Search {
         uint16_t killer_moves[128][2]{};
         uint16_t countermove[12][64]{};
         int16_t cont_history[12][64][12][64]{};
+        int16_t pawn_history[512][12][64]{};
         int16_t capture_history[12][64][6]{};
         int16_t pawn_corr_hist[2][16384]{};
         int16_t non_pawn_corr_hist[2][2][16384]{};
@@ -93,6 +94,7 @@ namespace Search {
             std::memset(killer_moves, 0, sizeof(killer_moves));
             std::memset(countermove, 0, sizeof(countermove));
             std::memset(cont_history, 0, sizeof(cont_history));
+            std::memset(pawn_history, 0, sizeof(pawn_history));
             std::memset(capture_history, 0, sizeof(capture_history));
             std::memset(pawn_corr_hist, 0, sizeof(pawn_corr_hist));
             std::memset(non_pawn_corr_hist, 0, sizeof(non_pawn_corr_hist));
@@ -339,6 +341,7 @@ namespace Search {
     inline int get_quiet_history(const ThreadData& td, const Board& board, Move m, int ply) {
         int hist = td.history[board.side_to_move][m.from()][m.to()];
         Piece curr_piece = board.piece_on(m.from());
+        hist += td.pawn_history[board.pawn_key & 511][curr_piece][m.to()];
         if (ply > 0 && td.move_stack[ply].move != 0 && td.piece_stack[ply] != EMPTY_PIECE) {
             hist += td.cont_history[td.piece_stack[ply]][td.move_stack[ply].to()][curr_piece][m.to()];
         }
@@ -1220,14 +1223,22 @@ namespace Search {
                                 td.killer_moves[ply][0] = m.move;
                             }
                             
-                            int v = td.history[stm][m.from()][m.to()];
-                            td.history[stm][m.from()][m.to()] = static_cast<int16_t>(v + bonus - v * std::abs(bonus) / 16384);
-                            
+                            auto update_hist_entry = [](int16_t& entry, int delta) {
+                                int cur = entry;
+                                entry = static_cast<int16_t>(cur + delta - cur * std::abs(delta) / 16384);
+                            };
+
+                            update_hist_entry(td.history[stm][m.from()][m.to()], bonus);
+                            const uint64_t pawn_idx = board.pawn_key & 511;
+                            const Piece best_piece = board.piece_on(m.from());
+                            update_hist_entry(td.pawn_history[pawn_idx][best_piece][m.to()], bonus);
+
                             for (int qi = 0; qi < num_quiet_searched; qi++) {
                                 Move qm(quiet_searched[qi]);
                                 if (qm.move != m.move) {
-                                    int qv = td.history[stm][qm.from()][qm.to()];
-                                    td.history[stm][qm.from()][qm.to()] = static_cast<int16_t>(qv - bonus - qv * std::abs(bonus) / 16384);
+                                    update_hist_entry(td.history[stm][qm.from()][qm.to()], -bonus);
+                                    Piece qm_piece = board.piece_on(qm.from());
+                                    update_hist_entry(td.pawn_history[pawn_idx][qm_piece][qm.to()], -bonus);
                                 }
                             }
 
