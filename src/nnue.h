@@ -26,7 +26,7 @@ namespace NNUE {
     constexpr int   V9_L2_IN                 = V9_L1_OUT * 2;        // 32 (SCReLU + CReLU)
     constexpr int   V9_L2_OUT                = 32;
     constexpr int   V9_Q_L1                  = 64;
-    constexpr float V9_DEFAULT_NETWORK_SCALE = 189.0f;
+    constexpr float V9_DEFAULT_NETWORK_SCALE = 100.0f;
 
     // 32 half-board squares (files A-D, ranks 1-8) -> 8 mirrored king input buckets (0..7)
     constexpr int BUCKET_LAYOUT[32] = {
@@ -81,6 +81,7 @@ namespace NNUE {
     bool is_loaded();
     bool is_enabled();
     void set_enabled(bool enabled);
+    void set_v9_scale(int scale);
     uint32_t current_generation();
 
     void refresh_accumulator(const Board& board, Accumulator& accum);

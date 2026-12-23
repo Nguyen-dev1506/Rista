@@ -7,7 +7,7 @@ Architecture:
   -> L1 (512 -> 16, 8 output buckets, int8 Q=64)
   -> Dual Activation (SCReLU + CReLU -> 32)
   -> L2 (32 -> 32, 8 output buckets, f32 CReLU)
-  -> L3 (32 -> 1, 8 output buckets, f32) -> * 189.0 cp
+  -> L3 (32 -> 1, 8 output buckets, f32) -> * 100.0 cp
 
 Usage on Google Colab (A100 80GB):
   python tools/colab_bullet_train_v9.py --smoke
@@ -38,7 +38,7 @@ L2_OUT = 32
 NUM_OUTPUT_BUCKETS = 8
 QA = 255
 Q_L1 = 64
-DEFAULT_NETWORK_SCALE = 189.0
+DEFAULT_NETWORK_SCALE = 100.0
 
 SHARD_URLS = [
     "https://huggingface.co/datasets/vondele/linrock_relabel_2/resolve/main/test80-2023-05-may-2tb7p.v6.min.relabel-BT4-tf13tune.binpack",

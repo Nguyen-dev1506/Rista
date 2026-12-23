@@ -189,6 +189,7 @@ namespace UCI {
                 std::cout << "option name SingularExt type check default true" << std::endl;
                 std::cout << "option name Use NNUE type check default " << (NNUE::is_loaded() ? "true" : "false") << std::endl;
                 std::cout << "option name EvalFile type string default rista_768_k8_b8.nnue" << std::endl;
+                std::cout << "option name V9Scale type spin default 100 min 0 max 400" << std::endl;
                 std::cout << "option name SyzygyPath type string default <empty>" << std::endl;
 #ifdef TUNE_PARAMS
                 Tune::print_uci_options();
@@ -279,6 +280,16 @@ namespace UCI {
                             TT.clear();
                         }
                     }
+                } else if (name == "V9Scale") {
+                    try {
+                        int scale = std::clamp(std::stoi(value), 0, 400);
+                        if (search_thread.joinable()) {
+                            Search::time_over = true;
+                            search_thread.join();
+                        }
+                        NNUE::set_v9_scale(scale);
+                        TT.clear();
+                    } catch (const std::exception&) { }
                 } else if (name == "SyzygyPath") {
                     if (search_thread.joinable()) {
                         Search::time_over = true;

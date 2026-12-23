@@ -40,6 +40,8 @@ namespace NNUE {
     alignas(64) static float  v9_l2b[NUM_BUCKETS * V9_L2_OUT];
     alignas(64) static float  v9_l3w[NUM_BUCKETS * V9_L2_OUT];
     alignas(64) static float  v9_l3b[NUM_BUCKETS];
+    static float              v9_header_scale  = V9_DEFAULT_NETWORK_SCALE;
+    static int                v9_scale_override = static_cast<int>(V9_DEFAULT_NETWORK_SCALE);
     static float              v9_network_scale = V9_DEFAULT_NETWORK_SCALE;
 
     static constexpr std::size_t V5_NET_BYTES =
@@ -210,7 +212,8 @@ namespace NNUE {
         p += V9_L3W_BYTES;
         std::memcpy(v9_l3b, p, V9_L3B_BYTES);
 
-        v9_network_scale = hdr.network_scale;
+        v9_header_scale = hdr.network_scale;
+        v9_network_scale = (v9_scale_override > 0) ? static_cast<float>(v9_scale_override) : v9_header_scale;
         g_format = NetFormat::V9;
         g_loaded = true;
         g_generation++;
@@ -301,6 +304,10 @@ namespace NNUE {
     bool is_loaded()  { return g_loaded; }
     bool is_enabled() { return g_loaded && g_use_nnue; }
     void set_enabled(bool enabled) { g_use_nnue = enabled; }
+    void set_v9_scale(int scale) {
+        v9_scale_override = std::clamp(scale, 0, 400);
+        v9_network_scale = (v9_scale_override > 0) ? static_cast<float>(v9_scale_override) : v9_header_scale;
+    }
     uint32_t current_generation() { return g_generation; }
 
     template <int FT>
