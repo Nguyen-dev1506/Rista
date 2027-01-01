@@ -636,6 +636,14 @@ namespace Search {
         }
     };
 
+    static inline void early_prefetch(const Board& b, Move m) {
+        Piece p = b.piece_on(m.from()), c = b.piece_on(m.to());
+        U64 k = b.hash_key ^ Zobrist::side_key
+              ^ Zobrist::piece_keys[p][m.from()] ^ Zobrist::piece_keys[p][m.to()];
+        if (c != EMPTY_PIECE) k ^= Zobrist::piece_keys[c][m.to()];
+        TT.prefetch(k);
+    }
+
     int quiescence(ThreadData& td, Board& board, int alpha, int beta, int ply) {
         if (should_abort(td)) return 0;
         if (ply > td.sel_depth) td.sel_depth = ply;
@@ -750,6 +758,7 @@ namespace Search {
                 continue;
             }
 
+            early_prefetch(board, m);
             Piece moved_piece = board.piece_on(m.from());
             board.make_move(m);
             TT.prefetch(board.hash_key);
@@ -1039,6 +1048,7 @@ namespace Search {
         while ((m = picker.next()).move != 0) {
             if (m.move == excluded_move) continue;
             if (!board.is_legal(m, node_checkers, node_pinned)) continue;
+            early_prefetch(board, m);
 
             bool is_capture = (m.flags() == CAPTURE || m.flags() == EP_CAPTURE || m.flags() >= N_PROMO_CAP);
             bool is_quiet_underpromo = (m.flags() >= N_PROMO && m.flags() < Q_PROMO);
