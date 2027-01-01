@@ -739,6 +739,7 @@ namespace Search {
                 
                 int delta_margin = NNUE::is_enabled() ? (gain_val * 3 / 2 + 250) : (gain_val + 200);
                 if (stand_pat + delta_margin <= alpha) {
+                    best_score = std::max(best_score, stand_pat + delta_margin);
                     continue;
                 }
                 if (is_capture && !see_ge(board, m, 0)) {
