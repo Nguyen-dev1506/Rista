@@ -1,6 +1,7 @@
 #include "uci.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include "board.h"
 #include "search.h"
@@ -168,6 +169,7 @@ namespace UCI {
         Board board;
         int num_threads = 1;
         int move_overhead = 30;   // ms tru ra de bu do tre GUI/tien trinh
+        double original_time_adjust = -1.0;
         std::thread search_thread;
         
         while (std::getline(std::cin, line)) {
@@ -311,6 +313,7 @@ namespace UCI {
                 }
                 TT.clear();
                 Search::clear_history();
+                original_time_adjust = -1.0;
             } else if (token == "position") {
                 if (search_thread.joinable()) {
                     Search::time_over = true;
@@ -415,18 +418,59 @@ namespace UCI {
                     bool has_clock = (board.side_to_move == WHITE) ? has_wtime : has_btime;
                     int64_t my_time = (board.side_to_move == WHITE) ? wtime : btime;
                     int64_t my_inc  = (board.side_to_move == WHITE) ? winc  : binc;
+                    bool has_opp_clock = (board.side_to_move == WHITE) ? has_btime : has_wtime;
+                    int64_t opp_time = (board.side_to_move == WHITE) ? btime : wtime;
                     if (has_clock) {
                         if (my_time <= 0) {
                             time = 1;
                             soft_time = 1;
                         } else {
-                            int64_t moves_left = (movestogo > 0) ? movestogo : 28;
-                            int64_t base_time = my_time / moves_left + (my_inc * 7 / 10);
-                            int64_t reserve = std::min<int64_t>(my_time / 4, std::max<int64_t>(20, my_time / 10)) + move_overhead;
-                            int64_t available = std::max<int64_t>(1, my_time - reserve);
-                            int64_t soft_cap = (movestogo > 0 && movestogo <= 2) ? available : std::max<int64_t>(1, available / 2);
-                            soft_time = std::clamp<int64_t>(base_time, 1, soft_cap);
-                            time = std::clamp<int64_t>(base_time * 3, 1, available);
+                            int ply = std::max(0, 2 * (board.full_moves - 1)) + (board.side_to_move == BLACK ? 1 : 0);
+                            const int64_t scaled_time = std::max<int64_t>(1, my_time);
+                            int mtg = (movestogo > 0) ? static_cast<int>(std::min<int64_t>(movestogo, 50)) : 50;
+                            if (scaled_time < 1000 && movestogo == 0) {
+                                mtg = std::max(1, static_cast<int>(scaled_time * 0.05));
+                            }
+                            int64_t time_left = std::max<int64_t>(
+                                1, my_time + my_inc * (mtg - 1) - static_cast<int64_t>(move_overhead) * (2 + mtg));
+
+                            double opt_scale = 0.0;
+                            double max_scale = 0.0;
+                            if (movestogo == 0) {
+                                if (original_time_adjust < 0.0) {
+                                    original_time_adjust = std::max(
+                                        0.1, 0.3272 * std::log10(static_cast<double>(time_left)) - 0.4141);
+                                }
+                                double log_time_in_sec = std::log10(static_cast<double>(scaled_time) / 1000.0);
+                                double opt_constant = std::min(0.0029869 + 0.00033554 * log_time_in_sec, 0.004905);
+                                double max_constant = std::max(3.3744 + 3.0608 * log_time_in_sec, 3.1441);
+
+                                opt_scale = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * opt_constant,
+                                                     0.19404 * static_cast<double>(my_time) / static_cast<double>(time_left))
+                                          * original_time_adjust;
+                                max_scale = std::min(6.873, max_constant + ply / 12.352);
+                            } else {
+                                opt_scale = std::min((0.88 + ply / 116.4) / mtg,
+                                                     0.88 * static_cast<double>(my_time) / static_cast<double>(time_left));
+                                max_scale = 1.3 + 0.11 * mtg;
+                            }
+
+                            if (has_opp_clock && movestogo != 1) {
+                                double time_advantage = static_cast<double>(my_time - opp_time)
+                                                      / (1.0 + static_cast<double>(my_time) + static_cast<double>(opp_time));
+                                opt_scale *= 1.0 + 0.9 * std::min(time_advantage, 0.0);
+                            }
+
+                            soft_time = static_cast<int64_t>(std::max(1.0, opt_scale * static_cast<double>(time_left)));
+                            if (has_ponder) {
+                                soft_time += soft_time / 4;
+                            }
+                            int64_t hard_cap = static_cast<int64_t>(
+                                std::max(1.0, 0.80 * static_cast<double>(my_time) - static_cast<double>(move_overhead)));
+                            time = static_cast<int64_t>(std::clamp(
+                                std::min(static_cast<double>(hard_cap), max_scale * static_cast<double>(soft_time)),
+                                1.0, static_cast<double>(hard_cap)));
+                            soft_time = std::min(soft_time, time);
                         }
                     } else if (has_wtime || has_btime) {
                         depth = 8;

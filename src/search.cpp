@@ -57,7 +57,9 @@ namespace Search {
         std::atomic<uint64_t> reported_nodes{0};
         int completed_depth = 0;
         int best_score = 0;
+        int average_score = 0;
         uint16_t best_move = 0;
+        std::atomic<int> best_move_changes{0};
         Board thread_board;
         std::thread os_thread;
         Move move_stack[130]{};
@@ -202,9 +204,13 @@ namespace Search {
     const int INF = 31000;
     const int MATE = 30000;
     const int TB_WIN_SCORE = 28000;
+    int best_previous_average_score = INF;
+    double previous_time_reduction = 0.85;
     inline bool is_mate_score(int s) { return s > TB_WIN_SCORE - 200 || s < -TB_WIN_SCORE + 200; }
 
     void clear_history() {
+        best_previous_average_score = INF;
+        previous_time_reduction = 0.85;
         std::lock_guard<std::mutex> lk(pool_mutex);
         for (auto& td : thread_pool) {
             if (td) td->clear_tables();
@@ -1345,14 +1351,18 @@ namespace Search {
         td.best_pv_len = 0;
         td.completed_depth = 0;
         td.best_score = 0;
+        td.average_score = 0;
         td.best_move = 0;
+        td.best_move_changes.store(0, std::memory_order_relaxed);
 
         td.thread_board.copy_from(board);
         Board& thread_board = td.thread_board;
         int best_score = 0;
-        int prev_iter_score = 0;
+        int iter_scores[4]{};
+        int last_best_move_depth = 0;
         uint16_t prev_best_move = 0;
-        double best_move_changes = 0.0;
+        double time_reduction = 1.0;
+        double tot_best_move_changes = 0.0;
 
         static constexpr int skipSize[20]  = { 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4 };
         static constexpr int skipPhase[20] = { 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7 };
@@ -1363,7 +1373,11 @@ namespace Search {
                 if (!is_pondering.load(std::memory_order_acquire) && d > 1 && max_time_ms > 0) {
                     long long now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
                     long long elapsed_ms = (now_ns - start_time_ns.load(std::memory_order_relaxed)) / 1000000LL;
-                    if (elapsed_ms >= effective_soft_ms.load(std::memory_order_relaxed)) {
+                    int soft_target = effective_soft_ms.load(std::memory_order_relaxed);
+                    bool stop_next_iter = (soft_time_ms < max_time_ms)
+                                        ? (static_cast<double>(elapsed_ms) > static_cast<double>(soft_target) * 0.50)
+                                        : (elapsed_ms >= soft_target);
+                    if (stop_next_iter) {
                         break;
                     }
                 }
@@ -1408,7 +1422,6 @@ namespace Search {
             }
             if (should_abort(td)) break;
             
-            prev_iter_score = best_score;
             best_score = score;
             
             uint16_t current_best = 0;
@@ -1423,7 +1436,18 @@ namespace Search {
             if (current_best != 0) {
                 td.completed_depth = d;
                 td.best_score = best_score;
+                if (!is_mate_score(best_score)) {
+                    td.average_score = (d == 1 || is_mate_score(td.average_score))
+                                     ? best_score
+                                     : (2 * best_score + td.average_score) / 3;
+                }
                 td.best_move = current_best;
+                if (current_best != prev_best_move) {
+                    last_best_move_depth = d;
+                    if (prev_best_move != 0) {
+                        td.best_move_changes.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
                 if (td.pv_len[0] > 0 && td.pv[0][0].move == current_best) {
                     std::memcpy(td.best_pv, td.pv[0], td.pv_len[0] * sizeof(Move));
                     td.best_pv_len = td.pv_len[0];
@@ -1456,12 +1480,37 @@ namespace Search {
                 
                 if (current_best != 0) {
                     if (max_time_ms > 0 && soft_time_ms < max_time_ms && d >= 4) {
-                        best_move_changes *= 0.5;
-                        if (prev_best_move != 0 && current_best != prev_best_move) {
-                            best_move_changes += 1.0;
-                        }
+                        auto interpolate = [](double x, double x0, double x1, double y0, double y1) {
+                            return y0 + (x - x0) * (y1 - y0) / (x1 - x0);
+                        };
 
-                        double effort = 1.0;
+                        double prev_diff = (best_previous_average_score != INF &&
+                                            !is_mate_score(best_previous_average_score) &&
+                                            !is_mate_score(best_score))
+                                         ? static_cast<double>(best_previous_average_score - best_score)
+                                         : 0.0;
+                        double iter_diff = (d > 4 && !is_mate_score(iter_scores[d & 3]) && !is_mate_score(best_score))
+                                         ? static_cast<double>(iter_scores[d & 3] - best_score)
+                                         : 0.0;
+                        double falling_eval = std::clamp(
+                            (11.48 + 2.30 * prev_diff + 1.1 * iter_diff) / 100.0,
+                            0.576, 1.728);
+
+                        time_reduction = std::clamp(
+                            interpolate(static_cast<double>(d - last_best_move_depth), 4.96, 18.79, 0.639, 1.712),
+                            0.629, 1.544);
+                        double reduction = (1.468 + previous_time_reduction) / (2.284 * time_reduction);
+
+                        tot_best_move_changes /= 2.0;
+                        for (int i = 0; i < active_num_threads; i++) {
+                            if (active_tds[i]) {
+                                tot_best_move_changes += static_cast<double>(
+                                    active_tds[i]->best_move_changes.exchange(0, std::memory_order_relaxed));
+                            }
+                        }
+                        double best_move_instability = 1.077 + 2.229 * tot_best_move_changes / std::max(1, active_num_threads);
+
+                        double high_best_move_effort = 1.0;
                         if (d >= 5) {
                             uint64_t total_iter_nodes = 0;
                             uint64_t best_iter_nodes = 0;
@@ -1472,26 +1521,22 @@ namespace Search {
                                 }
                             }
                             if (total_iter_nodes > 0) {
-                                double best_frac = static_cast<double>(best_iter_nodes) / static_cast<double>(total_iter_nodes);
-                                effort = 1.52 - 1.12 * best_frac;
+                                double nodes_effort = static_cast<double>(best_iter_nodes) * 100000.0 / static_cast<double>(total_iter_nodes);
+                                high_best_move_effort = std::clamp(
+                                    interpolate(nodes_effort, 75800.0, 104510.0, 0.969, 0.714),
+                                    0.693, 0.838);
                             }
                         }
 
-                        double falling = 1.0;
-                        if (!is_mate_score(best_score)) {
-                            falling = std::clamp(1.0 + static_cast<double>(prev_iter_score - best_score) / 100.0, 0.85, 1.50);
+                        double total_time = static_cast<double>(soft_time_ms) * falling_eval * reduction
+                                          * best_move_instability * high_best_move_effort;
+                        if (td.num_root_moves == 1) {
+                            total_time = std::min(500.0, total_time);
                         }
-
-                        double instability = 1.0 + 0.12 * best_move_changes;
                         int min_soft = std::max(1, soft_time_ms / 3);
-                        int target_soft = std::clamp(
-                            static_cast<int>(soft_time_ms * effort * falling * instability),
-                            min_soft,
-                            max_time_ms
-                        );
+                        int target_soft = std::clamp(static_cast<int>(total_time), min_soft, max_time_ms);
                         effective_soft_ms.store(target_soft, std::memory_order_relaxed);
                     }
-                    prev_best_move = current_best;
                 }
 
                 if (!silent_info) {
@@ -1501,6 +1546,13 @@ namespace Search {
                     std::cout << std::endl;
                 }
             }
+            if (current_best != 0) {
+                prev_best_move = current_best;
+            }
+            iter_scores[d & 3] = best_score;
+        }
+        if (thread_id == 0 && max_time_ms > 0 && soft_time_ms < max_time_ms && td.completed_depth >= 4) {
+            previous_time_reduction = time_reduction;
         }
         td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
     }
@@ -1806,6 +1858,10 @@ namespace Search {
                 }
                 fb_board.unmake_move(list.moves[i]);
             }
+        }
+
+        if (max_time_ms > 0 && soft_time_ms < max_time_ms && best_td->completed_depth > 0 && !is_mate_score(best_td->best_score)) {
+            best_previous_average_score = best_td->average_score;
         }
 
         Move m(best_move);
