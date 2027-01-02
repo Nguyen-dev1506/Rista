@@ -1493,8 +1493,8 @@ namespace Search {
                                          ? static_cast<double>(iter_scores[d & 3] - best_score)
                                          : 0.0;
                         double falling_eval = std::clamp(
-                            (11.48 + 2.30 * prev_diff + 1.1 * iter_diff) / 100.0,
-                            0.576, 1.728);
+                            (78.0 + 2.30 * prev_diff + 1.1 * iter_diff) / 100.0,
+                            0.65, 1.72);
 
                         time_reduction = std::clamp(
                             interpolate(static_cast<double>(d - last_best_move_depth), 4.96, 18.79, 0.639, 1.712),

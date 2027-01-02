@@ -431,15 +431,17 @@ namespace UCI {
                             if (scaled_time < 1000 && movestogo == 0) {
                                 mtg = std::max(1, static_cast<int>(scaled_time * 0.05));
                             }
+                            int64_t overhead_reserve = std::min<int64_t>(
+                                my_time / 4, static_cast<int64_t>(move_overhead) * (2 + mtg));
                             int64_t time_left = std::max<int64_t>(
-                                1, my_time + my_inc * (mtg - 1) - static_cast<int64_t>(move_overhead) * (2 + mtg));
+                                1, my_time + my_inc * (mtg - 1) - overhead_reserve);
 
                             double opt_scale = 0.0;
                             double max_scale = 0.0;
                             if (movestogo == 0) {
                                 if (original_time_adjust < 0.0) {
-                                    original_time_adjust = std::max(
-                                        0.1, 0.3272 * std::log10(static_cast<double>(time_left)) - 0.4141);
+                                    original_time_adjust = std::clamp(
+                                        0.3272 * std::log10(static_cast<double>(time_left)) - 0.4141, 0.75, 1.25);
                                 }
                                 double log_time_in_sec = std::log10(static_cast<double>(scaled_time) / 1000.0);
                                 double opt_constant = std::min(0.0029869 + 0.00033554 * log_time_in_sec, 0.004905);
