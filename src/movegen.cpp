@@ -216,7 +216,7 @@ namespace MoveGen {
 
         Square checker_sq = static_cast<Square>(std::countr_zero(checkers));
         U64 target_mask = checkers;
-        if (gen_quiets) {
+        {
             U64 between = 0;
             if (Magic::get_bishop_attacks(ksq, 0) & checkers) {
                 between = Magic::get_bishop_attacks(ksq, checkers) & Magic::get_bishop_attacks(checker_sq, king_bb);
