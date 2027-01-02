@@ -673,7 +673,7 @@ namespace Search {
         TTFlag tt_flag = TT_EXACT;
         bool tt_found = false;
         int tt_depth = 0;
-        if (TT.probe(board.hash_key, 0, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply) && !is_pv) {
+        if (TT.probe(board.hash_key, 0, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply, board.half_moves) && !is_pv && board.half_moves < 96) {
             return tt_score;
         }
         bool tt_pv = is_pv || tt_was_pv;
@@ -837,9 +837,25 @@ namespace Search {
         TTFlag tt_flag = TT_EXACT;
         bool tt_found = false;
         int tt_depth = 0;
-        bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply);
-        if (tt_hit && !is_pv) {
-            return tt_score;
+        bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply, board.half_moves);
+        if (!is_pv && excluded_move == 0 && tt_found) {
+            if (tt_hit) {
+                if (tt_move != 0 && tt_score >= beta) {
+                    Move tm(tt_move);
+                    bool tt_quiet = (tm.flags() == QUIET || tm.flags() == DOUBLE_PAWN || tm.flags() == KING_CASTLE || tm.flags() == QUEEN_CASTLE);
+                    if (tt_quiet && board.is_pseudo_legal(tt_move)) {
+                        int stm = board.side_to_move;
+                        int bonus = std::min(1024, std::max(1, 142 * depth));
+                        int v = td.history[stm][tm.from()][tm.to()];
+                        td.history[stm][tm.from()][tm.to()] = static_cast<int16_t>(v + bonus - v * std::abs(bonus) / 16384);
+                    }
+                }
+                if (board.half_moves < 96) {
+                    return tt_score;
+                }
+            } else if (depth > 5 && tt_depth >= depth) {
+                TT.penalize(board.hash_key, 1);
+            }
         }
         bool tt_pv = is_pv || tt_was_pv;
 

@@ -14,9 +14,25 @@ namespace {
         std::atomic_ref<T>(v).store(val, std::memory_order_relaxed);
     }
 
-    inline int score_from_tt(int tt_score, int ply) {
-        if (tt_score >= TT_MATE_OR_TB_THRESHOLD) return tt_score - ply;
-        if (tt_score <= -TT_MATE_OR_TB_THRESHOLD) return tt_score + ply;
+    inline int score_from_tt(int tt_score, int ply, int half_moves) {
+        constexpr int TT_MATE_SCORE = 30000;
+        constexpr int TT_TB_WIN_SCORE = 28000;
+        constexpr int TT_TB_WIN_IN_MAX_PLY = TT_MATE_OR_TB_THRESHOLD - 1;
+
+        if (tt_score >= TT_MATE_OR_TB_THRESHOLD) {
+            if (tt_score > TT_TB_WIN_SCORE && TT_MATE_SCORE - tt_score > 100 - half_moves)
+                return TT_TB_WIN_IN_MAX_PLY;
+            if (TT_TB_WIN_SCORE - tt_score > 100 - half_moves)
+                return TT_TB_WIN_IN_MAX_PLY;
+            return tt_score - ply;
+        }
+        if (tt_score <= -TT_MATE_OR_TB_THRESHOLD) {
+            if (tt_score < -TT_TB_WIN_SCORE && TT_MATE_SCORE + tt_score > 100 - half_moves)
+                return -TT_TB_WIN_IN_MAX_PLY;
+            if (TT_TB_WIN_SCORE + tt_score > 100 - half_moves)
+                return -TT_TB_WIN_IN_MAX_PLY;
+            return tt_score + ply;
+        }
         return tt_score;
     }
 }
@@ -43,7 +59,7 @@ void TranspositionTable::clear() {
     current_age = 0;
 }
 
-bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int& tt_depth, int ply) {
+bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int& tt_depth, int ply, int half_moves) {
     tt_eval = TT_NO_EVAL;
     tt_pv = false;
     tt_found = false;
@@ -70,7 +86,7 @@ bool TranspositionTable::probe(U64 key, int depth, int alpha, int beta, int& sco
             tt_pv = ((gpb >> 2) & 1) != 0;
             TTFlag flag = static_cast<TTFlag>(gpb & 3);
             tt_flag = flag;
-            int tt_score = score_from_tt(sc16, ply);
+            int tt_score = score_from_tt(sc16, ply, half_moves);
             score = tt_score;
 
             if (e_depth >= depth) {
@@ -135,27 +151,32 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
         uint16_t old_move16 = load_relaxed(slot.move16);
         int16_t old_eval16 = load_relaxed(slot.eval16);
         uint8_t old_gpb = load_relaxed(slot.gen_pv_bound);
+        uint8_t entry_age = static_cast<uint8_t>(old_gpb >> 3);
+        int pv_bonus = tt_pv ? 2 : 0;
 
-        if (e_depth > clamped_depth) {
-            if (clamped_depth == 0) {
-                return;
-            }
-            store_relaxed(slot.move16, (old_move16 != 0) ? old_move16 : best_move);
+        // Overwrite less valuable entries (Stockfish replacement policy)
+        if (flag == TT_EXACT || clamped_depth + pv_bonus > e_depth - 4 || entry_age != current_age) {
+            store_relaxed(slot.move16, (best_move != 0) ? best_move : old_move16);
             store_relaxed(slot.eval16, (clamped_eval != TT_NO_EVAL) ? clamped_eval : old_eval16);
-            store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | (old_gpb & 4) | pv_bit | (old_gpb & 3)));
-            return;
+            store_relaxed(slot.score16, static_cast<int16_t>(score));
+            store_relaxed(slot.depth8, new_depth8);
+            store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3)));
+        } else {
+            // Do NOT refresh age to current_age when keeping the deeper entry
+            if (old_move16 == 0 && best_move != 0) {
+                store_relaxed(slot.move16, best_move);
+            }
+            if (old_eval16 == TT_NO_EVAL && clamped_eval != TT_NO_EVAL) {
+                store_relaxed(slot.eval16, clamped_eval);
+            }
+            // Secondary aging for non-exact decisive scores
+            if (e_depth >= 5 && (old_gpb & 3) != TT_EXACT) {
+                int16_t old_score16 = load_relaxed(slot.score16);
+                if (std::abs(static_cast<int>(old_score16)) >= TT_MATE_OR_TB_THRESHOLD) {
+                    store_relaxed(slot.depth8, static_cast<uint8_t>(std::max(1, e_depth)));
+                }
+            }
         }
-        if (e_depth == clamped_depth && (old_gpb & 3) == TT_EXACT && flag != TT_EXACT) {
-            store_relaxed(slot.move16, (best_move != 0 && old_move16 == 0) ? best_move : old_move16);
-            store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | (old_gpb & 4) | pv_bit | TT_EXACT));
-            return;
-        }
-
-        store_relaxed(slot.move16, (best_move != 0) ? best_move : old_move16);
-        store_relaxed(slot.eval16, (clamped_eval != TT_NO_EVAL) ? clamped_eval : old_eval16);
-        store_relaxed(slot.score16, static_cast<int16_t>(score));
-        store_relaxed(slot.depth8, new_depth8);
-        store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3)));
         return;
     }
 
@@ -165,6 +186,21 @@ void TranspositionTable::store(U64 key, int depth, int score, TTFlag flag, uint1
     store_relaxed(slot.depth8, new_depth8);
     store_relaxed(slot.gen_pv_bound, static_cast<uint8_t>((current_age << 3) | pv_bit | (flag & 3)));
     store_relaxed(slot.key16, k16);
+}
+
+void TranspositionTable::penalize(U64 key, int depth_penalty) {
+    if (num_clusters == 0 || depth_penalty <= 0) return;
+    const uint16_t k16 = static_cast<uint16_t>(key);
+    TTCluster& cluster = clusters[cluster_index(key)];
+    for (int i = 0; i < 3; i++) {
+        TTEntry& e = cluster.entries[i];
+        uint8_t d8 = load_relaxed(e.depth8);
+        if (d8 != 0 && load_relaxed(e.key16) == k16) {
+            int penalized = std::max(1, static_cast<int>(d8) - depth_penalty);
+            store_relaxed(e.depth8, static_cast<uint8_t>(penalized));
+            return;
+        }
+    }
 }
 
 uint16_t TranspositionTable::probe_move(U64 key) {

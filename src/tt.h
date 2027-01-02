@@ -39,8 +39,9 @@ public:
     void clear();
     void new_search() { current_age = (current_age + 1) & 31; }
 
-    bool probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int& tt_depth, int ply);
+    bool probe(U64 key, int depth, int alpha, int beta, int& score, uint16_t& best_move, int& tt_eval, bool& tt_pv, TTFlag& tt_flag, bool& tt_found, int& tt_depth, int ply, int half_moves = 0);
     void store(U64 key, int depth, int score, TTFlag flag, uint16_t best_move, int eval, bool tt_pv = false);
+    void penalize(U64 key, int depth_penalty);
     uint16_t probe_move(U64 key);
     int hashfull() const;
 
