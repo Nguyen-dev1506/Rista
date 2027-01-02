@@ -36,6 +36,7 @@ namespace Search {
     std::atomic<long long> start_time_ns(0);
     int max_time_ms = 0;
     long long max_nodes = 0;   // 0 = khong gioi han (xem search.h) // hard limit: absolute cutoff, checked mid-search by check_time()
+    static bool use_clock_tm = false;
     // Soft limit: target used only to decide whether to start another ID
     // iteration (checked at the top of the depth loop). Starts at the
     // baseline passed into start_search, and may be widened (never beyond
@@ -1500,12 +1501,17 @@ namespace Search {
                     }
                     std::cout << std::endl;
                 }
+
+                if (use_clock_tm && !is_pondering.load(std::memory_order_acquire)
+                    && td.num_root_moves == 1 && d >= 8) {
+                    break;
+                }
             }
         }
         td.reported_nodes.store(td.local_nodes, std::memory_order_relaxed);
     }
 
-    void start_search(const Board& board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads, long long node_limit, bool infinite) {
+    void start_search(const Board& board, int depth_limit, int hard_time_ms, int soft_time_ms, int num_threads, long long node_limit, bool infinite, bool is_clock) {
         init_LMR();
         silent_info = false;
         abort_allowed.store(false, std::memory_order_relaxed);
@@ -1526,6 +1532,7 @@ namespace Search {
         tb_needs_lock = (num_threads > 1);
         max_time_ms = hard_time_ms;
         max_nodes = node_limit;
+        use_clock_tm = is_clock;
         effective_soft_ms.store(soft_time_ms, std::memory_order_relaxed);
 
         int piece_count = board.total_pieces;
@@ -1822,6 +1829,7 @@ namespace Search {
         tb_needs_lock = false;
         max_time_ms = 0;
         max_nodes = 0;
+        use_clock_tm = false;
         effective_soft_ms.store(0, std::memory_order_relaxed);
 
         ThreadData& td0 = get_thread_data(0);

@@ -369,7 +369,7 @@ namespace UCI {
                 int64_t time = 0;
                 int64_t wtime = 0, btime = 0, winc = 0, binc = 0, movestogo = 0;
                 bool has_movetime = false;
-                bool has_wtime = false, has_btime = false, has_nodes = false;
+                bool has_wtime = false, has_btime = false, has_nodes = false, has_depth = false;
                 long long nodes_limit = 0;
                 int mate_moves = 0;
                 bool saw_infinite = false;
@@ -391,7 +391,7 @@ namespace UCI {
                     std::string junk; iss >> junk;
                 };
                 while (iss >> token) {
-                    if (token == "depth") rd_i(depth);
+                    if (token == "depth") { rd_i(depth); has_depth = true; }
                     else if (token == "wtime") { rd_i64(wtime); has_wtime = true; }
                     else if (token == "btime") { rd_i64(btime); has_btime = true; }
                     else if (token == "winc") rd_i64(winc);
@@ -401,13 +401,14 @@ namespace UCI {
                     else if (token == "infinite") { depth = 64; saw_infinite = true; saw_limit = true; }
                     else if (token == "ponder") { has_ponder = true; depth = 64; saw_limit = true; }
                     else if (token == "nodes") { rd_ll(nodes_limit); has_nodes = true; }
-                    else if (token == "mate") rd_i(mate_moves);
+                    else if (token == "mate") { rd_i(mate_moves); has_depth = true; }
                 }
                 if (!saw_limit && !saw_infinite) depth = 8;
                 if (mate_moves > 0) depth = std::min(depth, std::clamp(mate_moves * 2, 1, 64));
                 if (depth <= 0) depth = 8;
                 if (has_nodes && nodes_limit <= 0) nodes_limit = 1;
                 int64_t soft_time = time;
+                bool is_clock = false;
                 if (has_movetime) {
                     time = std::max<int64_t>(1, time - move_overhead);
                     soft_time = time;
@@ -416,6 +417,7 @@ namespace UCI {
                     int64_t my_time = (board.side_to_move == WHITE) ? wtime : btime;
                     int64_t my_inc  = (board.side_to_move == WHITE) ? winc  : binc;
                     if (has_clock) {
+                        is_clock = !has_depth && !has_nodes;
                         if (my_time <= 0) {
                             time = 1;
                             soft_time = 1;
@@ -441,7 +443,7 @@ namespace UCI {
                 Search::time_over = false;
                 Search::is_pondering.store(has_ponder, std::memory_order_release);
                 search_thread = std::thread(Search::start_search, std::cref(board), depth, hard_ms, soft_ms,
-                                            num_threads, nodes_limit, saw_infinite);
+                                            num_threads, nodes_limit, saw_infinite, is_clock);
             } else if (token == "ponderhit") {
                 Search::ponderhit();
             } else if (token == "stop") {
