@@ -77,6 +77,10 @@ namespace Search {
         int pv_len[128]{};
         Move best_pv[128]{};
         int best_pv_len = 0;
+        int last_best_score = 0;
+        uint16_t last_best_move = 0;
+        Move last_best_pv[128]{};
+        int last_best_pv_len = 0;
         uint16_t root_moves[256]{};
         uint64_t root_move_nodes[256]{};
         int num_root_moves = 0;
@@ -838,7 +842,7 @@ namespace Search {
         bool tt_found = false;
         int tt_depth = 0;
         bool tt_hit = (excluded_move == 0) && TT.probe(board.hash_key, depth, alpha, beta, tt_score, tt_move, tt_eval, tt_was_pv, tt_flag, tt_found, tt_depth, ply);
-        if (tt_hit && !is_pv) {
+        if (ply > 0 && tt_hit && !is_pv) {
             return tt_score;
         }
         bool tt_pv = is_pv || tt_was_pv;
@@ -1212,6 +1216,16 @@ namespace Search {
                     td.pv[ply][0] = m;
                     std::memcpy(&td.pv[ply][1], &td.pv[ply + 1][0], td.pv_len[ply + 1] * sizeof(Move));
                     td.pv_len[ply] = td.pv_len[ply + 1] + 1;
+
+                    if (ply == 0) {
+                        bool keep_completed_mate = (td.last_best_score >= MATE - 200) && (score < td.last_best_score);
+                        if (!keep_completed_mate) {
+                            td.best_move = m.move;
+                            td.best_score = score;
+                            std::memcpy(td.best_pv, td.pv[0], td.pv_len[0] * sizeof(Move));
+                            td.best_pv_len = td.pv_len[0];
+                        }
+                    }
                     if (alpha >= beta) {
                         int bonus = std::min(2048, std::max(1, 280 * depth - 200));
                         if (is_quiet) {
@@ -1346,6 +1360,9 @@ namespace Search {
         td.completed_depth = 0;
         td.best_score = 0;
         td.best_move = 0;
+        td.last_best_score = -INF;
+        td.last_best_move = 0;
+        td.last_best_pv_len = 0;
 
         td.thread_board.copy_from(board);
         Board& thread_board = td.thread_board;
@@ -1353,6 +1370,10 @@ namespace Search {
         int prev_iter_score = 0;
         uint16_t prev_best_move = 0;
         double best_move_changes = 0.0;
+        int average_score = -INF;
+        int64_t mean_squared_score = -int64_t(INF) * INF;
+        uint64_t prev_iter_nodes = 0;
+        uint64_t total_effort = 0;
 
         static constexpr int skipSize[20]  = { 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4 };
         static constexpr int skipPhase[20] = { 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7 };
@@ -1378,41 +1399,85 @@ namespace Search {
 
             int alpha = -INF;
             int beta = INF;
-            int delta = 16 + (thread_id % 3) * 4;
+            int delta = 5 + (thread_id % 8) + static_cast<int>(std::min<int64_t>(INF, std::abs(mean_squared_score) / 2800));
             
-            if (d >= 4) {
-                alpha = std::max(-INF, best_score - delta);
-                beta = std::min(INF, best_score + delta);
+            if (d >= 4 && average_score != -INF) {
+                alpha = std::max(-INF, average_score - delta);
+                beta = std::min(INF, average_score + delta);
             }
             
             if (thread_id == 0) {
                 td.num_root_moves = 0;
             }
 
-            int score;
+            int failed_high_cnt = 0;
+            int adjusted_depth = d;
+            int score = 0;
             while (true) {
-                score = negamax(td, thread_board, d, 0, alpha, beta, true, d, false);
+                adjusted_depth = std::max(1, d - failed_high_cnt);
+                score = negamax(td, thread_board, adjusted_depth, 0, alpha, beta, true, d, false);
                 if (should_abort(td)) break;
                 if (alpha == -INF && beta == INF) break;
                 
                 if (score <= alpha) {
-                    beta = (alpha + beta) / 2;
-                    alpha = (delta >= 400) ? -INF : std::max(-INF, score - delta);
-                    if (delta < INF) delta += delta / 2 + 5;
+                    beta = alpha;
+                    alpha = (delta >= 500 || score <= -MATE + 200) ? -INF : std::max(-INF, score - delta);
+                    failed_high_cnt = 0;
                 } else if (score >= beta) {
-                    beta = (delta >= 400) ? INF : std::min(INF, score + delta);
-                    if (delta < INF) delta += delta / 2 + 5;
+                    alpha = std::max(beta - delta, alpha);
+                    beta = (delta >= 500 || score >= MATE - 200) ? INF : std::min(INF, score + delta);
+                    ++failed_high_cnt;
                 } else {
                     break;
                 }
+                delta += std::max(1, 49 * delta / 128);
             }
-            if (should_abort(td)) break;
+            if (should_abort(td)) {
+                bool aborted_loss = (td.best_score <= -MATE + 200);
+                bool forgotten_mate = (td.last_best_score >= MATE - 200) && (td.best_score < td.last_best_score);
+                if ((aborted_loss || forgotten_mate) && td.last_best_move != 0) {
+                    td.best_move = td.last_best_move;
+                    td.best_score = td.last_best_score;
+                    std::memcpy(td.best_pv, td.last_best_pv, td.last_best_pv_len * sizeof(Move));
+                    td.best_pv_len = td.last_best_pv_len;
+                }
+                break;
+            }
+
+            bool forgotten_mate = (td.last_best_score >= MATE - 200) && (score < MATE - 200) && (adjusted_depth < d);
+            if (forgotten_mate && td.last_best_move != 0) {
+                score = td.last_best_score;
+                td.best_move = td.last_best_move;
+                td.best_score = td.last_best_score;
+                std::memcpy(td.best_pv, td.last_best_pv, td.last_best_pv_len * sizeof(Move));
+                td.best_pv_len = td.last_best_pv_len;
+            }
+
+            uint64_t iter_nodes = td.local_nodes - prev_iter_nodes;
+            prev_iter_nodes = td.local_nodes;
+            uint64_t previous_effort = std::max<uint64_t>(1, total_effort);
+            total_effort += iter_nodes;
+            uint64_t w = std::clamp((32 * iter_nodes * 2) / (iter_nodes * 2 + 3 * previous_effort), uint64_t(12), uint64_t(24));
+            uint64_t w_mss = std::min(w, uint64_t(16));
+            int64_t v2 = int64_t(score) * std::abs(score);
+            if (average_score == -INF) {
+                average_score = score;
+            } else {
+                average_score = static_cast<int>((int64_t(score) * int64_t(w) + int64_t(average_score) * int64_t(32 - w)) / 32);
+            }
+            if (mean_squared_score == -int64_t(INF) * INF) {
+                mean_squared_score = v2;
+            } else {
+                mean_squared_score = (v2 * int64_t(w_mss) + mean_squared_score * int64_t(32 - w_mss)) / 32;
+            }
             
             prev_iter_score = best_score;
             best_score = score;
             
             uint16_t current_best = 0;
-            if (td.pv_len[0] > 0) {
+            if (forgotten_mate && td.last_best_move != 0) {
+                current_best = td.last_best_move;
+            } else if (td.pv_len[0] > 0) {
                 current_best = td.pv[0][0].move;
             } else {
                 uint16_t tt_m = TT.probe_move(thread_board.hash_key);
@@ -1424,12 +1489,18 @@ namespace Search {
                 td.completed_depth = d;
                 td.best_score = best_score;
                 td.best_move = current_best;
-                if (td.pv_len[0] > 0 && td.pv[0][0].move == current_best) {
-                    std::memcpy(td.best_pv, td.pv[0], td.pv_len[0] * sizeof(Move));
-                    td.best_pv_len = td.pv_len[0];
-                } else {
-                    td.best_pv[0] = Move(current_best);
-                    td.best_pv_len = 1;
+                if (!forgotten_mate) {
+                    if (td.pv_len[0] > 0 && td.pv[0][0].move == current_best) {
+                        std::memcpy(td.best_pv, td.pv[0], td.pv_len[0] * sizeof(Move));
+                        td.best_pv_len = td.pv_len[0];
+                    } else {
+                        td.best_pv[0] = Move(current_best);
+                        td.best_pv_len = 1;
+                    }
+                    td.last_best_move = td.best_move;
+                    td.last_best_score = td.best_score;
+                    std::memcpy(td.last_best_pv, td.best_pv, td.best_pv_len * sizeof(Move));
+                    td.last_best_pv_len = td.best_pv_len;
                 }
             }
 
